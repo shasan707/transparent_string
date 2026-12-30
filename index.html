@@ -87,13 +87,17 @@
     <label class="g-only">Chords <select id="chordset"></select></label>
     <label class="h-only">Scale <select id="scale"></select></label>
     <label>Pluck with
-      <select id="fingers"><option value="all">All fingers</option><option value="index">Index finger</option></select>
+      <select id="pluck"><option value="pick">Pick (pinch)</option><option value="all">Fingertips</option><option value="index">Index finger</option></select>
+    </label>
+    <label>Sound
+      <select id="sound"><option value="steel">Steel strings</option><option value="nylon">Nylon strings</option><option value="synth">Synthesised</option></select>
     </label>
     <label class="chk g-only"><input type="checkbox" id="lefty"> Left-handed</label>
-    <label class="chk"><input type="checkbox" id="fist" checked> Closed fist passes through</label>
+    <label class="chk g-only"><input type="checkbox" id="follow" checked> Guitar stays on my body</label>
     <label class="chk"><input type="checkbox" id="front" checked> Hands in front of instrument</label>
     <label>Volume <input type="range" id="vol" min="0" max="1" step="0.01" value="0.8"></label>
     <label>Opacity <input type="range" id="opacity" min="0.2" max="1" step="0.01" value="0.7"></label>
+    <label class="g-only">Size <input type="range" id="size" min="0.5" max="1.4" step="0.01" value="1"></label>
     <div class="row"><button id="reset">Reset position</button><button id="full">Fullscreen</button></div>
   </section>
   <div id="chord" class="g-only">G</div>
@@ -105,10 +109,10 @@
     <h1>Transparent Strings</h1>
     <p>A see-through guitar and harp over your webcam picture. Play them with your hands.</p>
     <ul>
-      <li><b>Strum or pluck</b> &mdash; sweep a fingertip across the strings. Faster is louder.</li>
+      <li><b>Stand back</b> &mdash; once the camera sees your shoulders, the guitar hangs on your body and moves with you.</li>
+      <li><b>Strum</b> &mdash; pinch thumb and index finger as if holding a pick, then sweep across the strings. An open hand passes through silently.</li>
       <li><b>Chords</b> &mdash; rest your other hand on the neck. Where it sits picks the chord, and dots show the real fingering.</li>
-      <li><b>Closed fist</b> &mdash; moves through the strings without a sound.</li>
-      <li><b>Position</b> &mdash; drag the instrument with the mouse, scroll to resize, drag the headstock to tilt.</li>
+      <li><b>Mute</b> &mdash; lay your open hand on the strings.</li>
     </ul>
     <button id="go">Start camera</button>
     <button id="nocam">Try with the mouse</button>
@@ -152,7 +156,7 @@ const SCALES = {
 const HARP_N = 14, HARP_ROOT = 48;                    // 14 strings from C3
 
 /* ------------------------------------------------------------------ state */
-const S = { mode:'guitar', lefty:false, chordSet:'Key of G', chord:0, scale:'Pentatonic', fingers:'all', fistPass:true, handsFront:true, volume:.8, opacity:.7 };
+const S = { mode:'guitar', lefty:false, chordSet:'Key of G', chord:0, scale:'Pentatonic', pluck:{ guitar:'pick', harp:'all' }, sound:'steel', handsFront:true, follow:true, size:1, volume:.8, opacity:.7 };
 const DEFAULT_PLACE = () => ({
   guitar: { p:{ x:.10, y:.48 }, q:{ x:.72, y:.66 } },   // p = left point, q = right point (nut & bridge)
   harp:   { p:{ x:.14, y:.16 }, q:{ x:.86, y:.88 } },   // p = top-left, q = bottom-right
@@ -180,10 +184,16 @@ function buildStrings() {
   applyTuning(); layout();
   appearT0 = T();
   document.body.className = document.body.className.replace(/mode-\w+/, 'mode-' + S.mode);
+  $('#pluck').value = S.pluck[S.mode];
+  setHint(); mouseStatus();
+}
+
+function setHint() {
+  const mode = S.pluck[S.mode];
+  const how = { pick:'Pinch thumb and index like holding a pick, then sweep across the strings', all:'Sweep or pluck the strings with your fingertips', index:'Pluck the strings with your index finger' }[mode];
   hintEl.textContent = S.mode === 'guitar'
-    ? 'Rest one hand on the neck to pick a chord · strum over the body with the other · drag the guitar with the mouse to move it, scroll to resize'
-    : 'Pluck or sweep the strings with your fingertips · drag the harp with the mouse to move it, scroll to resize';
-  mouseStatus();
+    ? `${how} · rest your other hand on the neck to pick a chord · ${mode === 'pick' ? 'lay an open hand on the strings to mute' : 'a closed fist passes through silently'}`
+    : `${how} · drag the harp with the mouse to move it, scroll to resize`;
 }
 
 function mouseStatus() {
@@ -211,7 +221,7 @@ function applyTuning() {
   for (const s of strings) { s.freq = mtof(s.midi); s.fv = 5 + (s.midi - 40) * 0.22; }
 }
 
-function layout() {
+function layout(clear = true) {
   if (!strings.length || !W) return;
   if (S.mode === 'guitar') {
     const pl = place.guitar, N = S.lefty ? pl.q : pl.p, B = S.lefty ? pl.p : pl.q;
@@ -244,8 +254,10 @@ function layout() {
     const ex = s.bx - s.ax, ey = s.by - s.ay;
     s.len = Math.hypot(ex, ey) || 1; s.ux = ex / s.len; s.uy = ey / s.len;
   }
-  for (const h of hands) h.sides.clear();
-  mouse.sides.clear();
+  if (clear) {                                                      // after a jump, forget which side of each string every probe was on
+    for (const h of hands) h.sides.clear();
+    mouse.sides.clear();
+  }
 }
 
 function resize() {
@@ -259,28 +271,66 @@ function setChord(k) {
   const names = CHORD_SETS[S.chordSet];
   k = clamp(k, 0, names.length - 1);
   if (k === S.chord) return;
+  const before = strings.map(s => s.muted ? -1 : s.midi);
   S.chord = k; applyTuning();
+  strings.forEach((s, i) => {                                       // lifting a finger off a string stops its old note
+    if (s.voice && before[i] !== (s.muted ? -1 : s.midi)) { stopVoice(s, undefined, .035); s.amp *= .3; }
+  });
   chordEl.classList.remove('pop'); void chordEl.offsetWidth; chordEl.classList.add('pop');
 }
 
 /* ------------------------------------------------------------------ audio */
-let actx = null, bus = null, master = null;
+let actx = null, synthBus = null, sampleBus = null, master = null;
 
 function initAudio() {
   if (actx) return;
   actx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint:'interactive' });
-  bus = actx.createGain(); bus.gain.value = 0.42;
+  synthBus = actx.createGain(); synthBus.gain.value = 0.42;        // synthesised strings get a little "body" EQ
+  sampleBus = actx.createGain(); sampleBus.gain.value = 0.9;       // recorded notes already have a body
   const b1 = actx.createBiquadFilter(); b1.type = 'peaking'; b1.frequency.value = 110; b1.Q.value = 1.1; b1.gain.value = 4;
   const b2 = actx.createBiquadFilter(); b2.type = 'peaking'; b2.frequency.value = 230; b2.Q.value = 1.4; b2.gain.value = 3;
   const hs = actx.createBiquadFilter(); hs.type = 'highshelf'; hs.frequency.value = 5200; hs.gain.value = -4;
+  const mix = actx.createGain();
   const rev = actx.createConvolver(); rev.buffer = impulse(1.6, 3);
-  const wet = actx.createGain(); wet.gain.value = 0.12;
+  const wet = actx.createGain(); wet.gain.value = 0.1;
   const comp = actx.createDynamicsCompressor();
   comp.threshold.value = -16; comp.ratio.value = 4; comp.attack.value = 0.004; comp.release.value = 0.25;
   master = actx.createGain(); master.gain.value = S.volume;
-  bus.connect(b1).connect(b2).connect(hs);
-  hs.connect(comp); hs.connect(rev).connect(wet).connect(comp);
+  synthBus.connect(b1).connect(b2).connect(hs).connect(mix);
+  sampleBus.connect(mix);
+  mix.connect(comp); mix.connect(rev).connect(wet).connect(comp);
   comp.connect(master).connect(actx.destination);
+}
+
+// Recorded guitar notes: the FluidR3 GM soundfont (MIT licence), one short MP3 per semitone.
+// The file is read as text and only its audio is decoded; nothing in it is run.
+const SF_BASE = 'https://cdn.jsdelivr.net/gh/gleitz/midi-js-soundfonts@044fab8e1456bfafc5776e86dfd6bb8697149aef/FluidR3_GM/acoustic_guitar_';
+const PC = { C:0, Db:1, D:2, Eb:3, E:4, F:5, Gb:6, G:7, Ab:8, A:9, Bb:10, B:11 };
+const samples = { steel:{ state:'idle', notes:new Map() }, nylon:{ state:'idle', notes:new Map() } };
+
+async function loadSamples(kind) {
+  const bank = samples[kind];
+  if (!bank || bank.state !== 'idle' || !actx) return;
+  bank.state = 'loading';
+  try {
+    const res = await fetch(`${SF_BASE}${kind}-mp3.js`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const text = await res.text(), jobs = [];
+    for (const m of text.matchAll(/"([A-G]b?)(\d)":\s*"data:audio\/\w+;base64,([^"]+)"/g)) {
+      const midi = 12 * (+m[2] + 1) + PC[m[1]];
+      if (midi < 36 || midi > 96) continue;                         // the range this app can play
+      const bin = atob(m[3]), bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      jobs.push(actx.decodeAudioData(bytes.buffer).then(buffer => {
+        const d = buffer.getChannelData(0), n = Math.min(d.length, buffer.sampleRate >> 1);
+        let peak = 0; for (let i = 0; i < n; i++) { const a = Math.abs(d[i]); if (a > peak) peak = a; }
+        let on = 0; while (on < n && Math.abs(d[on]) < peak * .05) on++;        // skip the silence MP3 encoding leaves at the start
+        bank.notes.set(midi, { buffer, onset:Math.max(0, on / buffer.sampleRate - .003) });
+      }));
+    }
+    await Promise.all(jobs);
+    bank.state = bank.notes.size ? 'ready' : 'failed';
+  } catch (e) { console.warn('Recorded guitar sound unavailable, using the synthesiser', e); bank.state = 'failed'; }
 }
 
 function impulse(seconds, power) {
@@ -328,27 +378,34 @@ function synth(freq, vel) {
   return out;
 }
 
-function stopVoice(s, when) {
+function stopVoice(s, when, tc = 0.014) {
   const v = s.voice; if (!v || !actx) return;
   const t = when ?? actx.currentTime;
-  v.g.gain.setTargetAtTime(0, t, 0.014);
-  try { v.src.stop(t + 0.2); } catch {}
+  v.g.gain.setTargetAtTime(0, t, tc);
+  try { v.src.stop(t + tc * 12); } catch {}
   s.voice = null;
 }
 
 function playString(s, vel, delay) {
   if (!actx) return;
-  const data = synth(s.freq, vel);
-  const buf = actx.createBuffer(1, data.length, actx.sampleRate);
-  buf.copyToChannel(data, 0);
   const when = actx.currentTime + delay;
   stopVoice(s, when);
-  const src = actx.createBufferSource(); src.buffer = buf;
-  const g = actx.createGain();
-  const pan = actx.createStereoPanner(); pan.pan.value = s.pan;
-  src.connect(g).connect(pan).connect(bus);
-  src.start(when);
-  s.voice = { src, g };
+  const note = S.sound !== 'synth' && samples[S.sound].notes.get(s.midi);
+  const src = actx.createBufferSource(), g = actx.createGain(), pan = actx.createStereoPanner();
+  pan.pan.value = s.pan;
+  if (note) {                                                        // a recorded note; softer plucks are quieter and duller
+    const lp = actx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = .3; lp.frequency.value = 1500 + 9000 * vel * vel;
+    src.buffer = note.buffer; g.gain.value = 0.3 + 0.7 * vel;
+    src.connect(lp).connect(g).connect(pan).connect(sampleBus);
+    src.start(when, note.onset);
+  } else {                                                           // fallback: synthesise the string
+    const data = synth(s.freq, vel), buf = actx.createBuffer(1, data.length, actx.sampleRate);
+    buf.copyToChannel(data, 0); src.buffer = buf;
+    src.connect(g).connect(pan).connect(synthBus);
+    src.start(when);
+  }
+  s.voice = { src, g, kind:note ? 'sample' : 'synth' };
+  src.onended = () => { if (s.voice && s.voice.src === src) s.voice = null; };
 }
 
 /* ------------------------------------------------------------------ plucking */
@@ -362,20 +419,19 @@ function pluck(s, vel, t, dir, delay) {
   pluckCount++;
 }
 
-// A fingertip plucks a string when it moves from one side of it to the other.
-// `sides` remembers which side each tip was last clearly on (a small dead zone stops jitter re-triggering).
-function pluckScan(h, tips, now) {
-  for (const tip of tips) {
-    const p = h.pts[tip]; if (!p) continue;
-    const q = h.prev && h.prev[tip];
+// A probe (the pick, a fingertip or the mouse) plucks a string when it moves from one side of it to the other.
+// `sides` remembers which side each probe was last clearly on (a small dead zone stops jitter re-triggering).
+function pluckScan(h, probes, now, silent) {
+  for (const [id, p, q] of probes) {
+    if (!p) continue;
     for (const s of strings) {
       const rx = p.x - s.ax, ry = p.y - s.ay;
       const d = ry * s.ux - rx * s.uy;
       if (d > -s.dead && d < s.dead) continue;
-      const key = tip * 64 + s.i, side = h.sides.get(key) || 0, ns = d > 0 ? 1 : -1;
+      const key = id * 64 + s.i, side = h.sides.get(key) || 0, ns = d > 0 ? 1 : -1;
       if (ns === side) continue;
       h.sides.set(key, ns);
-      if (!side || (h.fist && S.fistPass)) continue;
+      if (!side || silent) continue;
       const t = (rx * s.ux + ry * s.uy) / s.len;
       if (t < s.tMin || t > s.tMax) continue;
       const last = s.hits.get(h.id);                                // one hand, one direction → one pluck
@@ -391,50 +447,135 @@ function pluckScan(h, tips, now) {
   }
 }
 
+// An open hand resting on the strings stops them, as it would on a real guitar.
+function muteCheck(h, now) {
+  const g = geo, rx = h.palm.x - g.nx, ry = h.palm.y - g.ny;
+  const t = (rx * g.dx + ry * g.dy) / g.len, d = (rx * g.px + ry * g.py) / g.len;
+  if (h.fist || t < .56 || t > 1.06 || Math.abs(d) > .09 || h.speed > H * .35) { h.restT = now; return; }
+  if (now - h.restT < .12) return;
+  for (const s of strings) if (s.voice) { stopVoice(s, undefined, .03); s.amp *= .15; }
+}
+
 /* ------------------------------------------------------------------ hands */
 const TIPS = [4, 8, 12, 16, 20];
 const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
 const hands = [];
 let handSeq = 0;
-const mouse = { id:-1, pts:[], prev:null, sides:new Map(), fist:false, dt:.016, seen:-9, x:0, y:0 };
+const mouse = { id:-1, cur:null, prev:null, sides:new Map(), dt:.016, seen:-9, x:0, y:0 };
 
 const d2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const d3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
-function ingest(res, now) {
-  const lms = res.landmarks || [], wls = res.worldLandmarks || [];
+function screenMap() {                                               // tracker coordinates → screen, mirrored to match the video
   const vw = video.videoWidth || W, vh = video.videoHeight || H;
   const sc = Math.max(W / vw, H / vh), dw = vw * sc, dh = vh * sc, ox = (W - dw) / 2, oy = (H - dh) / 2;
+  return p => ({ x:ox + (1 - p.x) * dw, y:oy + p.y * dh });
+}
+
+function ingest(res, now) {
+  const lms = res.landmarks || [], wls = res.worldLandmarks || [], map = screenMap();
   const free = new Set(hands);
   lms.forEach((lm, k) => {
-    const raw = lm.map(p => ({ x:ox + (1 - p.x) * dw, y:oy + p.y * dh }));     // mirrored, to match the video
+    const raw = lm.map(p => map(p));
     const palm = { x:0, y:0 };
     for (const j of [0, 5, 9, 13, 17]) { palm.x += raw[j].x / 5; palm.y += raw[j].y / 5; }
     let h = null, bd = Math.max(W, H) * .25;
     for (const c of free) { const dd = d2(c.palm, palm); if (dd < bd) { bd = dd; h = c; } }
     if (h) free.delete(h);
-    else { h = { id:++handSeq, pts:null, prev:null, palm, sides:new Map(), fist:false, seen:-9, size:60, dt:.033 }; hands.push(h); }
-    if (!h.pts || now - h.seen > 0.12) { h.pts = raw; h.prev = null; h.sides.clear(); h.palm = palm; }
+    else { h = { id:++handSeq, pts:null, prev:null, palm, sides:new Map(), fist:false, pinch:false, pinchRaw:false, pinchT:-9, pick:null, prevPick:null, restT:now, speed:1e9, seen:-9, size:60, dt:.033 }; hands.push(h); }
+    const stale = !h.pts || now - h.seen > 0.12, oldPalm = h.palm;
+    if (stale) { h.pts = raw; h.prev = null; h.sides.clear(); h.palm = palm; h.pinch = h.pinchRaw = false; h.pick = null; }
     else {
       h.prev = h.pts;
       h.pts = raw.map((p, j) => ({ x:lerp(h.prev[j].x, p.x, .7), y:lerp(h.prev[j].y, p.y, .7) }));
       h.palm = { x:lerp(h.palm.x, palm.x, .7), y:lerp(h.palm.y, palm.y, .7) };
     }
     h.dt = clamp(now - h.seen, .008, .1); h.seen = now;
+    h.speed = stale ? 1e9 : d2(h.palm, oldPalm) / h.dt;
     h.size = d2(h.pts[0], h.pts[9]);
     const w = wls[k];
+    // pick grip: thumb tip and index tip held together (gap in metres; estimated from the picture when 3-D data is missing)
+    const gap = w ? d3(w[4], w[8]) : d2(h.pts[4], h.pts[8]) / h.size * 0.09;
+    h.pinchRaw = h.pinchRaw ? gap < 0.05 : gap < 0.028;
+    if (h.pinchRaw) h.pinchT = now;
+    const was = h.pinch; h.pinch = h.pinchRaw || now - h.pinchT < 0.12;      // ride out a dropped frame mid-strum
     let curled = 0;                                                  // fist = all four fingertips folded back to the palm
     for (const [tip, mcp] of [[8, 5], [12, 9], [16, 13], [20, 17]]) {
       const a = w ? d3(w[tip], w[0]) : d2(h.pts[tip], h.pts[0]), b = w ? d3(w[mcp], w[0]) : d2(h.pts[mcp], h.pts[0]);
       if (a < b * 1.05) curled++;
     }
-    h.fist = curled === 4;
+    h.fist = curled === 4 && !h.pinch;
+    const mx = (h.pts[4].x + h.pts[8].x) / 2, my = (h.pts[4].y + h.pts[8].y) / 2;
+    const vx = mx - h.palm.x, vy = my - h.palm.y, vm = Math.hypot(vx, vy) || 1;
+    h.prevPick = was && h.pinch ? h.pick : null;
+    h.pick = { x:mx + vx / vm * h.size * .2, y:my + vy / vm * h.size * .2, dx:vx / vm, dy:vy / vm };   // tip of the pick, just past the fingers
   });
   for (const h of free) if (now - h.seen > 0.22) hands.splice(hands.indexOf(h), 1);
-  const live = hands.filter(h => h.seen === now);
+  const live = hands.filter(h => h.seen === now), mode = S.pluck[S.mode];
   if (S.mode === 'guitar') updateChordHand(live);
-  const tips = S.fingers === 'index' ? [8] : TIPS;
-  for (const h of live) pluckScan(h, tips, now);
+  for (const h of live) {
+    if (mode === 'pick') {
+      if (h.pinch) pluckScan(h, [[99, h.pick, h.prevPick]], now, false);
+      else { h.sides.clear(); if (S.mode === 'guitar') muteCheck(h, now); }      // an open hand plays nothing
+    } else pluckScan(h, (mode === 'index' ? [8] : TIPS).map(t => [t, h.pts[t], h.prev && h.prev[t]]), now, h.fist);
+  }
+}
+
+/* ------------------------------------------------------------------ body */
+// Body tracking gives the shoulders (and the hips when visible); the guitar is hung from them, as on a strap.
+const body = { seen:-9, pts:null, on:false, tilt:.35 };
+
+function ingestPose(res, now) {
+  const lm = res.landmarks && res.landmarks[0];
+  if (!lm) { body.on = false; return; }
+  const map = screenMap();
+  body.pts = lm.map(p => { const q = map(p); q.v = p.visibility ?? 1; return q; });
+  const dt = clamp(now - body.seen, .01, .2), fresh = now - body.seen > 1 || !body.on;
+  body.seen = now;
+  body.on = S.follow && S.mode === 'guitar' && !drag && followBody(now, dt, fresh);
+}
+
+function followBody(now, dt, fresh) {
+  const P = body.pts, sL = P[11], sR = P[12], nose = P[0];
+  if (sL.v < .5 || sR.v < .5 || nose.v < .5) return false;
+  const sw = d2(sL, sR), side = S.lefty ? -1 : 1;
+  const rx = (sR.x - sL.x) / sw, ry = (sR.y - sL.y) / sw;          // along the shoulders, toward the player's right
+  const mx = (sL.x + sR.x) / 2, my = (sL.y + sR.y) / 2;
+  if (sw < W * .09 || rx < .8 || nose.y > my - sw * .2) return false;   // too far away, turned away, or not an upright person
+  let dx = -ry, dy = rx, tl = sw * 1.45;                            // down the torso; use the hips when the camera sees them
+  if (P[23].v > .6 && P[24].v > .6) {
+    const vx = (P[23].x + P[24].x) / 2 - mx, vy = (P[23].y + P[24].y) / 2 - my, m = Math.hypot(vx, vy);
+    if (m > sw * .9 && m < sw * 2.3 && vy > 0) { tl = m; dx = vx / m; dy = vy / m; }
+  }
+  const bx = mx + rx * side * .18 * sw + dx * .92 * tl;             // bridge: over the hip on the strumming side
+  let by = my + ry * side * .18 * sw + dy * .92 * tl;
+  let want = .35;                                                   // neck tilt: lean toward the fretting hand when it is near
+  for (const h of hands) {
+    if (now - h.seen > .15) continue;
+    const vx = h.palm.x - bx, vy = h.palm.y - by;
+    const along = -(vx * rx + vy * ry) * side, up = -(vx * dx + vy * dy), dist = Math.hypot(along, up);
+    if (along > 0 && dist > .45 * geo.len && dist < 1.3 * geo.len) {
+      const a = Math.atan2(up, along);
+      if (a > -.15 && a < .95) { want = clamp(a, .09, .8); break; }
+    }
+  }
+  body.tilt = fresh ? want : body.tilt + (want - body.tilt) * (1 - Math.exp(-dt / .35));
+  const c = Math.cos(body.tilt), sn = Math.sin(body.tilt);
+  let ux = -side * rx * c - dx * sn, uy = -side * ry * c - dy * sn; // unit vector from the bridge up the neck
+  const um = Math.hypot(ux, uy); ux /= um; uy /= um;
+  let L = S.size * 1.9 * sw;                                        // a real guitar's scale length is nearly two shoulder-joint widths
+  const reach = 1 - U0;                                             // nut plus headstock
+  if (ux < 0 && bx + ux * L * reach < W * .02) L = Math.max(sw * .9, (bx - W * .02) / (reach * -ux));   // keep the headstock in the picture
+  if (ux > 0 && bx + ux * L * reach > W * .98) L = Math.max(sw * .9, (W * .98 - bx) / (reach * ux));
+  const over = by + .21 * L - (H - 6);                              // …and the body, when the camera cannot see the waist
+  if (over > 0) by -= over;
+  const pl = place.guitar, nut = S.lefty ? pl.q : pl.p, br = S.lefty ? pl.p : pl.q;
+  for (const [cur, tx, ty] of [[nut, (bx + ux * L) / W, (by + uy * L) / H], [br, bx / W, by / H]]) {
+    const a = fresh ? 1 : clamp(Math.hypot((tx - cur.x) * W, (ty - cur.y) * H) / (W * .04), .1, .6);   // smooth out jitter, follow real movement quickly
+    cur.x += (tx - cur.x) * a; cur.y += (ty - cur.y) * a;
+  }
+  layout(fresh);
+  return true;
 }
 
 // Whichever hand rests on the neck selects the chord by where its palm sits.
@@ -636,18 +777,19 @@ function drawChordLabels(now, fade) {
   ctx.globalAlpha = fade; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   for (let k = 0; k < n; k++) {
     const um = lerp(Z0, Z1, (k + .5) / n), on = k === S.chord, [x, y] = at(um, -hw(um) - 0.052);
-    ctx.font = `600 ${on ? 17 : 14}px "Segoe UI", system-ui, sans-serif`;
-    const tw = ctx.measureText(names[k]).width + 14, th = on ? 26 : 22;
-    ctx.beginPath(); ctx.roundRect(x - tw / 2, y - th / 2, tw, th, 7);
+    const fs = clamp(L * .019, 9, 14) + (on ? 3 : 0);                // labels shrink with a small guitar
+    ctx.font = `600 ${fs}px "Segoe UI", system-ui, sans-serif`;
+    const tw = ctx.measureText(names[k]).width + fs * .9, th = fs * 1.6;
+    ctx.beginPath(); ctx.roundRect(x - tw / 2, y - th / 2, tw, th, fs * .45);
     ctx.fillStyle = on ? '#4da6ff' : 'rgba(20,22,26,.72)'; ctx.fill();
     ctx.fillStyle = on ? '#06121f' : '#f1f3f6'; ctx.fillText(names[k], x, y + 1);
   }
   if (pluckCount < 6) {
-    const [x, y] = at(0.93, 0.14);
-    ctx.font = '600 13px "Segoe UI", system-ui, sans-serif';
+    const [x, y] = at(0.93, 0.14), label = S.pluck.guitar === 'pick' ? 'pinch and strum here' : 'strum here';
+    ctx.font = `600 ${clamp(L * .016, 10, 13)}px "Segoe UI", system-ui, sans-serif`;
     ctx.globalAlpha = fade * (.7 + .3 * Math.sin(now * 3));
-    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.strokeText('strum here', x, y);
-    ctx.fillStyle = '#fff'; ctx.fillText('strum here', x, y);
+    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.strokeText(label, x, y);
+    ctx.fillStyle = '#fff'; ctx.fillText(label, x, y);
   }
   ctx.globalAlpha = 1;
 }
@@ -685,11 +827,19 @@ function drawHarpLabels(fade) {
   ctx.globalAlpha = 1;
 }
 
-// Erase the instrument wherever a hand is, so the real hand shows through and looks like it is in front.
+// Erase the instrument wherever a hand or forearm is, so the real arm shows through and looks like it is in front.
 function cutHands(now) {
   ctx.save();
   ctx.globalCompositeOperation = 'destination-out';
-  ctx.lineJoin = 'round'; ctx.fillStyle = '#000'; ctx.shadowColor = '#000';
+  ctx.lineJoin = 'round'; ctx.fillStyle = '#000'; ctx.shadowColor = '#000'; ctx.strokeStyle = '#000';
+  const arms = now - body.seen < .3 && body.pts;
+  if (arms) {                                                         // forearms from body tracking: elbow to wrist
+    ctx.lineCap = 'round'; ctx.lineWidth = d2(arms[11], arms[12]) * .24; ctx.shadowBlur = 6 * DPR;
+    for (const [e, w] of [[13, 15], [14, 16]]) {
+      if (arms[e].v < .5 || arms[w].v < .5) continue;
+      ctx.beginPath(); ctx.moveTo(arms[e].x, arms[e].y); ctx.lineTo(arms[w].x, arms[w].y); ctx.stroke();
+    }
+  }
   for (const h of hands) {
     if (now - h.seen > .2) continue;
     const p = h.pts, sz = h.size;
@@ -698,7 +848,8 @@ function cutHands(now) {
     ctx.fill(); ctx.lineWidth = sz * .3; ctx.stroke();
     ctx.beginPath(); for (const [a, b] of BONES) { ctx.moveTo(p[a].x, p[a].y); ctx.lineTo(p[b].x, p[b].y); }
     ctx.lineWidth = sz * .27; ctx.stroke();
-    const dx = p[0].x - p[9].x, dy = p[0].y - p[9].y, m = Math.hypot(dx, dy) || 1;   // a short stub of forearm past the wrist
+    if (arms) continue;
+    const dx = p[0].x - p[9].x, dy = p[0].y - p[9].y, m = Math.hypot(dx, dy) || 1;   // without body tracking: a short stub of forearm past the wrist
     const ex = p[0].x + dx / m * sz * 1.5, ey = p[0].y + dy / m * sz * 1.5;
     const gr = ctx.createLinearGradient(p[0].x, p[0].y, ex, ey);
     gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
@@ -708,16 +859,28 @@ function cutHands(now) {
   ctx.restore();
 }
 
-function drawTips(now) {                                              // small markers on the fingertips that can pluck
-  const tips = S.fingers === 'index' ? [8] : TIPS;
+function drawTips(now) {                                              // show what can pluck: the pick, or the fingertips
+  const mode = S.pluck[S.mode];
   for (const h of hands) {
     if (now - h.seen > .2) continue;
-    const off = h.fist && S.fistPass, r = Math.max(3, h.size * .05);
-    for (const tip of tips) {
+    if (mode === 'pick') {
+      if (!h.pinch || !h.pick) continue;
+      const p = h.pick, l = h.size * .36, w = h.size * .27;
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(Math.atan2(p.dy, p.dx));
+      ctx.beginPath(); ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(-l * .3, -w * .2, -l * .7, -w * .6, -l, -w * .42);
+      ctx.bezierCurveTo(-l * 1.13, -w * .15, -l * 1.13, w * .15, -l, w * .42);
+      ctx.bezierCurveTo(-l * .7, w * .6, -l * .3, w * .2, 0, 0);
+      ctx.fillStyle = '#f2a33a'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = '#3a2208'; ctx.stroke();
+      ctx.restore();
+      continue;
+    }
+    const r = Math.max(3, h.size * .05);
+    for (const tip of mode === 'index' ? [8] : TIPS) {
       const p = h.pts[tip];
       ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU);
       ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.stroke();
-      if (off) { ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.stroke(); }
+      if (h.fist) { ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.stroke(); }
       else { ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fill(); }
     }
   }
@@ -745,17 +908,19 @@ function render(now) {
 /* ------------------------------------------------------------------ camera + tracker */
 const TRACK = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
-let landmarker = null, lastVT = -1, fpsN = 0, fpsT = 0, trackErrs = 0, camOn = false;
+const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+let landmarker = null, poser = null, lastVT = -1, frameN = 0, fpsN = 0, fpsT = 0, trackErrs = 0, camOn = false;
 
 async function loadTracker() {
-  const { FilesetResolver, HandLandmarker } = await import(`${TRACK}/vision_bundle.mjs`);
-  const files = await FilesetResolver.forVisionTasks(`${TRACK}/wasm`);
-  const opts = delegate => ({
-    baseOptions:{ modelAssetPath:MODEL, delegate }, runningMode:'VIDEO', numHands:2,
-    minHandDetectionConfidence:.5, minHandPresenceConfidence:.5, minTrackingConfidence:.5,
-  });
-  try { landmarker = await HandLandmarker.createFromOptions(files, opts('GPU')); }
-  catch (e) { console.warn('GPU hand tracking unavailable, using CPU', e); landmarker = await HandLandmarker.createFromOptions(files, opts('CPU')); }
+  const vision = await import(`${TRACK}/vision_bundle.mjs`);
+  const files = await vision.FilesetResolver.forVisionTasks(`${TRACK}/wasm`);
+  const make = async (Task, model, extra) => {
+    const opts = delegate => ({ baseOptions:{ modelAssetPath:model, delegate }, runningMode:'VIDEO', ...extra });
+    try { return await Task.createFromOptions(files, opts('GPU')); }
+    catch (e) { console.warn('GPU tracking unavailable, using CPU', e); return await Task.createFromOptions(files, opts('CPU')); }
+  };
+  landmarker = await make(vision.HandLandmarker, MODEL, { numHands:2, minHandDetectionConfidence:.5, minHandPresenceConfidence:.5, minTrackingConfidence:.5 });
+  make(vision.PoseLandmarker, POSE_MODEL, { numPoses:1, minPoseDetectionConfidence:.6, minPosePresenceConfidence:.6, minTrackingConfidence:.6 }).then(p => { poser = p; }, e => console.warn('Body tracking unavailable; place the guitar with the mouse', e));
 }
 const trackerReady = loadTracker().then(() => true, e => { console.error(e); return e; });
 
@@ -768,16 +933,21 @@ async function startCamera() {
 function tick() {
   requestAnimationFrame(tick);
   const now = T();
-  if (landmarker && camOn && video.readyState >= 2 && video.currentTime !== lastVT) {
-    lastVT = video.currentTime;
-    try { ingest(landmarker.detectForVideo(video, performance.now()), now); fpsN++; }
-    catch (e) { if (++trackErrs < 4) console.error(e); }
+  if (camOn && video.readyState >= 2 && video.currentTime !== lastVT) {
+    lastVT = video.currentTime; frameN++;
+    const ts = performance.now();
+    try {
+      if (poser && S.mode === 'guitar' && frameN % 2 === 0) ingestPose(poser.detectForVideo(video, ts), now);   // the body moves slowly: every other frame is enough
+      if (landmarker) { ingest(landmarker.detectForVideo(video, ts), now); fpsN++; }
+    } catch (e) { if (++trackErrs < 4) console.error(e); }
   }
   if (now - fpsT > 1) {
     const fps = fpsN / (now - fpsT); fpsN = 0; fpsT = now;
     if (camOn && landmarker) {
-      const n = hands.filter(h => now - h.seen < .3).length;
-      statusEl.textContent = n ? `${n} hand${n > 1 ? 's' : ''} tracked · ${fps.toFixed(0)} fps` : `Show your hands to the camera · ${fps.toFixed(0)} fps`;
+      const n = hands.filter(h => now - h.seen < .3).length, parts = [];
+      if (S.mode === 'guitar' && S.follow && poser) parts.push(body.on && now - body.seen < 1 ? 'Guitar is on you' : 'Step back until the camera sees your shoulders');
+      parts.push(n ? `${n} hand${n > 1 ? 's' : ''} tracked` : 'show your hands', `${fps.toFixed(0)} fps`);
+      statusEl.textContent = parts.join(' · ');
     }
   }
   render(now);
@@ -786,7 +956,7 @@ function tick() {
 /* ------------------------------------------------------------------ UI */
 async function begin(useCam) {
   const go = $('#go'), err = $('#err');
-  initAudio(); actx.resume();
+  initAudio(); actx.resume(); loadSamples(S.sound);
   if (useCam) {
     go.disabled = true; go.textContent = 'Starting…'; err.textContent = '';
     try { await startCamera(); }
@@ -817,8 +987,10 @@ $('#modes').onclick = e => {
 };
 $('#chordset').onchange = e => { S.chordSet = e.target.value; applyTuning(); };
 $('#scale').onchange = e => { S.scale = e.target.value; applyTuning(); };
-$('#fingers').onchange = e => { S.fingers = e.target.value; };
-$('#fist').onchange = e => { S.fistPass = e.target.checked; };
+$('#pluck').onchange = e => { S.pluck[S.mode] = e.target.value; setHint(); for (const h of hands) h.sides.clear(); };
+$('#sound').onchange = e => { S.sound = e.target.value; loadSamples(S.sound); };
+$('#follow').onchange = e => { S.follow = e.target.checked; body.on = false; };
+$('#size').oninput = e => { S.size = +e.target.value; };
 $('#front').onchange = e => { S.handsFront = e.target.checked; };
 $('#lefty').onchange = e => { place.guitar = mirrored(place.guitar); S.lefty = e.target.checked; layout(); };
 $('#vol').oninput = e => { S.volume = +e.target.value; if (master) master.gain.setTargetAtTime(S.volume, actx.currentTime, .03); };
@@ -837,7 +1009,11 @@ function hitTest(x, y) {
   }
   return x > g.x0 - 45 && x < g.x1 + 30 && y > g.y0 - 30 && y < g.y1 + 30 ? { part:'body' } : null;
 }
+function manual() {                                                   // placing the guitar by hand turns body-following off
+  if (S.mode === 'guitar' && S.follow) { S.follow = false; body.on = false; $('#follow').checked = false; }
+}
 function moveInstrument(part, dx, dy) {
+  manual();
   const pl = place[S.mode], ddx = dx / W, ddy = dy / H;
   const nut = S.mode === 'guitar' && S.lefty ? pl.q : pl.p, far = nut === pl.p ? pl.q : pl.p;
   if (part !== 'tail') { nut.x += ddx; nut.y += ddy; }                // dragging the headstock leaves the bridge where it is
@@ -845,6 +1021,7 @@ function moveInstrument(part, dx, dy) {
   layout();
 }
 function scaleInstrument(f) {
+  manual();
   const pl = place[S.mode], cx = (pl.p.x + pl.q.x) / 2, cy = (pl.p.y + pl.q.y) / 2;
   const span = Math.hypot((pl.q.x - pl.p.x) * W, (pl.q.y - pl.p.y) * H) * f;
   if (span < 220 || span > Math.max(W, H) * 2) return;
@@ -871,10 +1048,10 @@ canvas.addEventListener('pointermove', e => {
   }
   const now = T();
   if (now - mouse.seen > .25) { mouse.prev = null; mouse.sides.clear(); }
-  else mouse.prev = { 8:mouse.pts[8] };
-  mouse.pts[8] = { x:e.clientX, y:e.clientY }; mouse.x = e.clientX; mouse.y = e.clientY;
+  else mouse.prev = mouse.cur;
+  mouse.cur = { x:e.clientX, y:e.clientY }; mouse.x = e.clientX; mouse.y = e.clientY;
   mouse.dt = clamp(now - mouse.seen, .004, .1); mouse.seen = now;
-  pluckScan(mouse, [8], now);
+  pluckScan(mouse, [[8, mouse.cur, mouse.prev]], now, false);
 });
 const endDrag = () => {
   if (!drag) return;
@@ -899,7 +1076,19 @@ addEventListener('keydown', e => {
 addEventListener('resize', resize);
 
 // Small hook for scripted checks: feed tracker-shaped results without a camera.
-window.app = { feed:(res, t) => ingest(res, t ?? T()), get info() { return { mode:S.mode, chord:CHORD_SETS[S.chordSet][S.chord], plucks:pluckCount, hands:hands.length, place, W, H, strings:strings.map(s => ({ ax:s.ax, ay:s.ay, bx:s.bx, by:s.by, midi:s.midi, muted:s.muted, color:s.color })) }; } };
+window.app = {
+  feed:(res, t) => ingest(res, t ?? T()),
+  feedPose:(res, t) => ingestPose(res, t ?? T()),
+  get info() {
+    return {
+      mode:S.mode, chord:CHORD_SETS[S.chordSet][S.chord], plucks:pluckCount, hands:hands.length, place, W, H,
+      pluck:S.pluck[S.mode], follow:S.follow, bodyOn:body.on, tilt:body.tilt, poser:!!poser, sound:S.sound,
+      samples:Object.fromEntries(Object.entries(samples).map(([k, b]) => [k, `${b.state}:${b.notes.size}`])),
+      ringing:strings.filter(s => s.voice).length, voices:strings.map(s => s.voice ? s.voice.kind[1] : '-').join(''),
+      strings:strings.map(s => ({ ax:s.ax, ay:s.ay, bx:s.bx, by:s.by, midi:s.midi, muted:s.muted, color:s.color })),
+    };
+  },
+};
 
 buildStrings(); resize(); tick();
 </script>
