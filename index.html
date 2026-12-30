@@ -53,7 +53,7 @@
     padding:6px 14px; border-radius:99px; font-size:12.5px; text-align:center;
     background:rgba(20,22,26,.7); border:1px solid rgba(255,255,255,.1);
   }
-  body.mode-guitar .h-only, body.mode-harp .g-only { display:none !important; }
+  body.mode-guitar .h-only, body.mode-harp .g-only, body:not(.pluck-finger) .f-only { display:none !important; }
 
   #start { position:fixed; inset:0; display:grid; place-items:center; padding:20px; background:rgba(16,18,21,.86); transition:opacity .4s; z-index:5; }
   #start.hide { opacity:0; pointer-events:none; }
@@ -87,14 +87,19 @@
     <label class="g-only">Chords <select id="chordset"></select></label>
     <label class="h-only">Scale <select id="scale"></select></label>
     <label>Pluck with
-      <select id="pluck"><option value="pick">Pick (pinch)</option><option value="all">Fingertips</option><option value="index">Index finger</option></select>
+      <select id="pluck"></select>
     </label>
+    <label class="f-only">Thumb plays
+      <select id="thumb"><option value="bass">Chord's bass string</option><option value="near">String it is over</option></select>
+    </label>
+    <label class="f-only">Finger sensitivity <input type="range" id="sens" min="0" max="1" step="0.01" value="0.6"></label>
     <label>Sound
       <select id="sound"><option value="steel">Steel strings</option><option value="nylon">Nylon strings</option><option value="synth">Synthesised</option></select>
     </label>
     <label class="chk g-only"><input type="checkbox" id="lefty"> Left-handed</label>
     <label class="chk g-only"><input type="checkbox" id="follow" checked> Guitar stays on my body</label>
     <label class="chk"><input type="checkbox" id="front" checked> Hands in front of instrument</label>
+    <label class="chk"><input type="checkbox" id="skel" checked> Show finger tracking</label>
     <label>Volume <input type="range" id="vol" min="0" max="1" step="0.01" value="0.8"></label>
     <label>Opacity <input type="range" id="opacity" min="0.2" max="1" step="0.01" value="0.7"></label>
     <label class="g-only">Size <input type="range" id="size" min="0.5" max="1.4" step="0.01" value="1"></label>
@@ -110,9 +115,9 @@
     <p>A see-through guitar and harp over your webcam picture. Play them with your hands.</p>
     <ul>
       <li><b>Stand back</b> &mdash; once the camera sees your shoulders, the guitar hangs on your body and moves with you.</li>
-      <li><b>Strum</b> &mdash; pinch thumb and index finger as if holding a pick, then sweep across the strings. An open hand passes through silently.</li>
+      <li><b>Pluck</b> &mdash; hold your picking hand over the strings. The thumb plays the bass string; index, middle and ring fingers each play one of the three thin strings. Flick a finger toward your palm to sound its string.</li>
       <li><b>Chords</b> &mdash; rest your other hand on the neck. Where it sits picks the chord, and dots show the real fingering.</li>
-      <li><b>Mute</b> &mdash; lay your open hand on the strings.</li>
+      <li><b>Strum instead</b> &mdash; choose &ldquo;Pick (pinch)&rdquo; under <i>Pluck with</i>, pinch thumb and index finger and sweep across the strings.</li>
     </ul>
     <button id="go">Start camera</button>
     <button id="nocam">Try with the mouse</button>
@@ -156,13 +161,14 @@ const SCALES = {
 const HARP_N = 14, HARP_ROOT = 48;                    // 14 strings from C3
 
 /* ------------------------------------------------------------------ state */
-const S = { mode:'guitar', lefty:false, chordSet:'Key of G', chord:0, scale:'Pentatonic', pluck:{ guitar:'pick', harp:'all' }, sound:'steel', handsFront:true, follow:true, size:1, volume:.8, opacity:.7 };
+const S = { mode:'guitar', lefty:false, chordSet:'Key of G', chord:0, scale:'Pentatonic', pluck:{ guitar:'finger', harp:'all' }, thumb:'bass', sens:.6, skeleton:true, sound:'steel', handsFront:true, follow:true, size:1, volume:.8, opacity:.7 };
 const DEFAULT_PLACE = () => ({
   guitar: { p:{ x:.10, y:.48 }, q:{ x:.72, y:.66 } },   // p = left point, q = right point (nut & bridge)
   harp:   { p:{ x:.14, y:.16 }, q:{ x:.86, y:.88 } },   // p = top-left, q = bottom-right
 });
 let place = DEFAULT_PLACE();
 let strings = [], geo = null, appearT0 = 0, pluckCount = 0, mouseOnly = false;
+const pluckLog = [];                                   // the last few strings that sounded
 
 // Guitar proportions, in units of the nut-to-bridge (scale) length. u runs along the strings, v across them.
 const SP = 0.022, HWN = 3.4 * SP * 0.72, HWB = 3.4 * SP, NECK_END = 0.69, Z0 = 0.03, Z1 = 0.54, STRUM_FROM = 0.6, TAIL = 1.21;
@@ -184,15 +190,22 @@ function buildStrings() {
   applyTuning(); layout();
   appearT0 = T();
   document.body.className = document.body.className.replace(/mode-\w+/, 'mode-' + S.mode);
-  $('#pluck').value = S.pluck[S.mode];
-  setHint(); mouseStatus();
+  syncPluckUI(); setHint(); mouseStatus();
+}
+
+const PLUCK_MODES = { finger:'Thumb + 3 fingers', pick:'Pick (pinch)', all:'Fingertips', index:'Index finger' };
+function syncPluckUI() {
+  const keys = S.mode === 'guitar' ? ['finger', 'pick', 'all', 'index'] : ['all', 'index', 'pick'];
+  $('#pluck').innerHTML = keys.map(k => `<option value="${k}"${k === S.pluck[S.mode] ? ' selected' : ''}>${PLUCK_MODES[k]}</option>`).join('');
+  document.body.classList.toggle('pluck-finger', S.pluck[S.mode] === 'finger');
 }
 
 function setHint() {
   const mode = S.pluck[S.mode];
-  const how = { pick:'Pinch thumb and index like holding a pick, then sweep across the strings', all:'Sweep or pluck the strings with your fingertips', index:'Pluck the strings with your index finger' }[mode];
+  const how = { finger:'Hold your picking hand over the strings and flick a finger toward your palm: thumb (p) plays the bass string, index (i), middle (m) and ring (a) play the three thin strings',
+    pick:'Pinch thumb and index like holding a pick, then sweep across the strings', all:'Sweep or pluck the strings with your fingertips', index:'Pluck the strings with your index finger' }[mode];
   hintEl.textContent = S.mode === 'guitar'
-    ? `${how} · rest your other hand on the neck to pick a chord · ${mode === 'pick' ? 'lay an open hand on the strings to mute' : 'a closed fist passes through silently'}`
+    ? `${how} · rest your other hand on the neck to pick a chord${mode === 'finger' ? '' : mode === 'pick' ? ' · lay an open hand on the strings to mute' : ' · a closed fist passes through silently'}`
     : `${how} · drag the harp with the mouse to move it, scroll to resize`;
 }
 
@@ -416,7 +429,7 @@ function pluck(s, vel, t, dir, delay) {
   if (s.muted) { s.amp = s.maxAmp * .2; return; }
   s.amp = s.maxAmp * (0.35 + 0.65 * vel);
   playString(s, vel, delay);
-  pluckCount++;
+  pluckCount++; pluckLog.push(s.i); if (pluckLog.length > 24) pluckLog.shift();
 }
 
 // A probe (the pick, a fingertip or the mouse) plucks a string when it moves from one side of it to the other.
@@ -456,6 +469,62 @@ function muteCheck(h, now) {
   for (const s of strings) if (s.voice) { stopVoice(s, undefined, .03); s.amp *= .15; }
 }
 
+/* ------------------------------------------------------------------ fingerstyle */
+// Picking-hand technique as it is taught: the thumb (p) plays a bass string, and the index (i), middle (m) and
+// ring (a) fingers each own one of the three thin strings. A string sounds when its finger flicks toward the palm,
+// so what matters is which finger moved, not exactly where the fingertip is.
+const FS_TIPS = [4, 8, 12, 16], FS_FROM = [17, 0, 0, 0], FS_NAMES = ['p', 'i', 'm', 'a'], FS_STRING = [-1, 3, 4, 5];
+const FS_NEED = [1.45, 1, 1, 1];                                     // the thumb is tracked less steadily, so it has to move further
+const newFs = () => FS_TIPS.map(() => ({ m:0, raw:0, noise:.012, hist:[], armed:true, lo:0, drop:0, peakT:0, hit:-9 }));
+let thumbTarget = 0;                                                 // the bass string the thumb will play next
+
+function bassString() { for (let i = 0; i < 3; i++) if (!strings[i].muted) return i; return 2; }   // the chord's lowest note
+
+function thumbString(h) {
+  if (S.thumb !== 'near') return bassString();
+  const s = strings[1], p = h.pts[4], z = .02, e = .005;             // zones twice as wide as the real string gaps
+  let nx = -s.uy, ny = s.ux; if (nx * geo.px + ny * geo.py < 0) { nx = -nx; ny = -ny; }
+  const v = ((p.x - s.ax) * nx + (p.y - s.ay) * ny) / geo.len;       // how far below the A string the thumb tip is
+  let k = h.thumbStr >= 0 ? h.thumbStr : 1;
+  while (k > 0 && v < (k === 1 ? -z : z) - e) k--;
+  while (k < 2 && v > (k === 0 ? -z : z) + e) k++;
+  return k;
+}
+
+function fingerScan(h, now) {
+  const g = geo, w = h.world, rx = h.palm.x - g.nx, ry = h.palm.y - g.ny;
+  const t = (rx * g.dx + ry * g.dy) / g.len, d = (rx * g.px + ry * g.py) / g.len, was = h.picking;
+  h.picking = t > (was ? .54 : .58) && t < 1.22 && Math.abs(d) < (was ? .27 : .23);      // the hand has to be over the strings
+  const size = w ? d3(w[0], w[9]) : h.size, need = lerp(.2, .06, S.sens);
+  let top = 0;
+  h.fs.forEach((f, k) => {                                           // how far each fingertip is from the heel of the hand, in hand lengths
+    const a = FS_TIPS[k], b = FS_FROM[k], raw = (w ? d3(w[a], w[b]) : d2(h.pts[a], h.pts[b])) / size;
+    const step = Math.abs(raw - f.raw);
+    if (f.hist.length && step < .12) f.noise += (step - f.noise) * Math.min(1, h.dt / 1.5);   // how much this finger jitters when it is not plucking
+    f.raw = raw; f.m = f.hist.length ? lerp(f.m, raw, .55) : raw;
+    f.hist.push([now, f.m]); while (f.hist[0][0] < now - .25) f.hist.shift();
+    let hi = f.m, th = now; for (const [tt, mm] of f.hist) if (mm > hi) { hi = mm; th = tt; }
+    f.drop = hi - f.m; f.peakT = th;                                 // how much it closed within the last quarter second
+    if (!f.armed) {                                                  // ready again once the finger has opened a little
+      if (f.m < f.lo) f.lo = f.m;
+      else if (f.m - f.lo > .05) { f.armed = true; f.hist = [[now, f.m]]; f.drop = 0; }
+    }
+    if (k && f.drop > top) top = f.drop;
+  });
+  if (!h.picking) { h.thumbStr = -1; return; }
+  if (now - h.since < .5) return;                                    // a hand that has only just appeared is still settling
+  h.thumbStr = thumbTarget = thumbString(h);
+  h.fs.forEach((f, k) => {
+    if (!f.armed || f.drop < Math.max(need * FS_NEED[k], f.noise * 4)) return;
+    if (k && f.drop < top * .6) return;                              // a finger that was only dragged along by its neighbour
+    f.armed = false; f.lo = f.m; f.hit = now;
+    const s = strings[k ? FS_STRING[k] : h.thumbStr], p = h.pts[FS_TIPS[k]];
+    const at = clamp(((p.x - s.ax) * s.ux + (p.y - s.ay) * s.uy) / s.len, .62, .96);
+    const rate = f.drop / Math.max(now - f.peakT, .03);
+    pluck(s, clamp(.3 + rate * .22, .3, 1), at, k ? -1 : 1, 0);
+  });
+}
+
 /* ------------------------------------------------------------------ hands */
 const TIPS = [4, 8, 12, 16, 20];
 const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
@@ -482,9 +551,9 @@ function ingest(res, now) {
     let h = null, bd = Math.max(W, H) * .25;
     for (const c of free) { const dd = d2(c.palm, palm); if (dd < bd) { bd = dd; h = c; } }
     if (h) free.delete(h);
-    else { h = { id:++handSeq, pts:null, prev:null, palm, sides:new Map(), fist:false, pinch:false, pinchRaw:false, pinchT:-9, pick:null, prevPick:null, restT:now, speed:1e9, seen:-9, size:60, dt:.033 }; hands.push(h); }
+    else { h = { id:++handSeq, pts:null, prev:null, palm, sides:new Map(), fist:false, pinch:false, pinchRaw:false, pinchT:-9, pick:null, prevPick:null, restT:now, speed:1e9, seen:-9, size:60, dt:.033, world:null, fs:newFs(), picking:false, thumbStr:-1, since:now }; hands.push(h); }
     const stale = !h.pts || now - h.seen > 0.12, oldPalm = h.palm;
-    if (stale) { h.pts = raw; h.prev = null; h.sides.clear(); h.palm = palm; h.pinch = h.pinchRaw = false; h.pick = null; }
+    if (stale) { h.pts = raw; h.prev = null; h.sides.clear(); h.palm = palm; h.pinch = h.pinchRaw = false; h.pick = null; h.fs = newFs(); h.picking = false; h.since = now; }
     else {
       h.prev = h.pts;
       h.pts = raw.map((p, j) => ({ x:lerp(h.prev[j].x, p.x, .7), y:lerp(h.prev[j].y, p.y, .7) }));
@@ -493,7 +562,7 @@ function ingest(res, now) {
     h.dt = clamp(now - h.seen, .008, .1); h.seen = now;
     h.speed = stale ? 1e9 : d2(h.palm, oldPalm) / h.dt;
     h.size = d2(h.pts[0], h.pts[9]);
-    const w = wls[k];
+    const w = h.world = wls[k] || null;
     // pick grip: thumb tip and index tip held together (gap in metres; estimated from the picture when 3-D data is missing)
     const gap = w ? d3(w[4], w[8]) : d2(h.pts[4], h.pts[8]) / h.size * 0.09;
     h.pinchRaw = h.pinchRaw ? gap < 0.05 : gap < 0.028;
@@ -514,7 +583,8 @@ function ingest(res, now) {
   const live = hands.filter(h => h.seen === now), mode = S.pluck[S.mode];
   if (S.mode === 'guitar') updateChordHand(live);
   for (const h of live) {
-    if (mode === 'pick') {
+    if (mode === 'finger') { h.sides.clear(); fingerScan(h, now); }
+    else if (mode === 'pick') {
       if (h.pinch) pluckScan(h, [[99, h.pick, h.prevPick]], now, false);
       else { h.sides.clear(); if (S.mode === 'guitar') muteCheck(h, now); }      // an open hand plays nothing
     } else pluckScan(h, (mode === 'index' ? [8] : TIPS).map(t => [t, h.pts[t], h.prev && h.prev[t]]), now, h.fist);
@@ -784,8 +854,16 @@ function drawChordLabels(now, fade) {
     ctx.fillStyle = on ? '#4da6ff' : 'rgba(20,22,26,.72)'; ctx.fill();
     ctx.fillStyle = on ? '#06121f' : '#f1f3f6'; ctx.fillText(names[k], x, y + 1);
   }
+  if (S.pluck.guitar === 'finger') {                                  // which finger plays which string, written at the bridge
+    const fs = clamp(L * .026, 11, 16);
+    ctx.font = `700 ${fs}px "Segoe UI", system-ui, sans-serif`; ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(0,0,0,.75)';
+    FS_NAMES.forEach((name, k) => {
+      const i = k ? FS_STRING[k] : thumbTarget, [x, y] = at(k === 2 ? 1.095 : 1.062, (i - 2.5) * SP);   // m sits further out so the letters never touch
+      ctx.strokeText(name, x, y); ctx.fillStyle = STRING_COLORS[i]; ctx.fillText(name, x, y);
+    });
+  }
   if (pluckCount < 6) {
-    const [x, y] = at(0.93, 0.14), label = S.pluck.guitar === 'pick' ? 'pinch and strum here' : 'strum here';
+    const mode = S.pluck.guitar, [x, y] = at(0.93, 0.14), label = mode === 'finger' ? 'pluck here: thumb and three fingers' : mode === 'pick' ? 'pinch and strum here' : 'strum here';
     ctx.font = `600 ${clamp(L * .016, 10, 13)}px "Segoe UI", system-ui, sans-serif`;
     ctx.globalAlpha = fade * (.7 + .3 * Math.sin(now * 3));
     ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.strokeText(label, x, y);
@@ -859,10 +937,35 @@ function cutHands(now) {
   ctx.restore();
 }
 
+function tipDot(p, r, color, label, lit) {                            // a labelled marker on a tracked fingertip
+  ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU);
+  ctx.fillStyle = color; ctx.fill(); ctx.lineWidth = lit ? 2.5 : 1.6; ctx.strokeStyle = lit ? '#fff' : 'rgba(0,0,0,.75)'; ctx.stroke();
+  ctx.font = `700 ${Math.round(r * 1.45)}px "Segoe UI", system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#0d1218'; ctx.fillText(label, p.x, p.y + r * .06);
+}
+
+function drawSkeleton(h) {                                            // the finger bones the tracker sees
+  const p = h.pts;
+  ctx.beginPath(); for (const [a, b] of BONES) { ctx.moveTo(p[a].x, p[a].y); ctx.lineTo(p[b].x, p[b].y); }
+  ctx.lineCap = 'round'; ctx.lineWidth = 3.4; ctx.strokeStyle = 'rgba(0,0,0,.3)'; ctx.stroke();
+  ctx.lineWidth = 1.3; ctx.strokeStyle = 'rgba(255,255,255,.78)'; ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,.9)';
+  for (let j = 0; j < 21; j++) { ctx.beginPath(); ctx.arc(p[j].x, p[j].y, 1.9, 0, TAU); ctx.fill(); }
+}
+
 function drawTips(now) {                                              // show what can pluck: the pick, or the fingertips
   const mode = S.pluck[S.mode];
   for (const h of hands) {
     if (now - h.seen > .2) continue;
+    if (S.skeleton) drawSkeleton(h);
+    if (mode === 'finger') {
+      if (!h.picking) continue;
+      h.fs.forEach((f, k) => {
+        const flash = clamp(1 - (now - f.hit) / .22, 0, 1), i = k ? FS_STRING[k] : h.thumbStr;
+        tipDot(h.pts[FS_TIPS[k]], clamp(h.size * .12, 7, 14) * (1 + .45 * flash), STRING_COLORS[i], FS_NAMES[k], flash > 0);
+      });
+      continue;
+    }
     if (mode === 'pick') {
       if (!h.pinch || !h.pick) continue;
       const p = h.pick, l = h.size * .36, w = h.size * .27;
@@ -987,7 +1090,10 @@ $('#modes').onclick = e => {
 };
 $('#chordset').onchange = e => { S.chordSet = e.target.value; applyTuning(); };
 $('#scale').onchange = e => { S.scale = e.target.value; applyTuning(); };
-$('#pluck').onchange = e => { S.pluck[S.mode] = e.target.value; setHint(); for (const h of hands) h.sides.clear(); };
+$('#pluck').onchange = e => { S.pluck[S.mode] = e.target.value; syncPluckUI(); setHint(); for (const h of hands) { h.sides.clear(); h.fs = newFs(); h.picking = false; } };
+$('#thumb').onchange = e => { S.thumb = e.target.value; };
+$('#sens').oninput = e => { S.sens = +e.target.value; };
+$('#skel').onchange = e => { S.skeleton = e.target.checked; };
 $('#sound').onchange = e => { S.sound = e.target.value; loadSamples(S.sound); };
 $('#follow').onchange = e => { S.follow = e.target.checked; body.on = false; };
 $('#size').oninput = e => { S.size = +e.target.value; };
@@ -1084,6 +1190,8 @@ window.app = {
       mode:S.mode, chord:CHORD_SETS[S.chordSet][S.chord], plucks:pluckCount, hands:hands.length, place, W, H,
       pluck:S.pluck[S.mode], follow:S.follow, bodyOn:body.on, tilt:body.tilt, poser:!!poser, sound:S.sound,
       samples:Object.fromEntries(Object.entries(samples).map(([k, b]) => [k, `${b.state}:${b.notes.size}`])),
+      log:pluckLog.slice(), thumb:thumbTarget, picking:hands.filter(h => h.picking).length,
+      fs:hands.map(h => h.fs.map(f => +f.drop.toFixed(3))), raw:hands.map(h => h.fs.map(f => +f.raw.toFixed(4))), world:hands.filter(h => h.world).length,
       ringing:strings.filter(s => s.voice).length, voices:strings.map(s => s.voice ? s.voice.kind[1] : '-').join(''),
       strings:strings.map(s => ({ ax:s.ax, ay:s.ay, bx:s.bx, by:s.by, midi:s.midi, muted:s.muted, color:s.color })),
     };
