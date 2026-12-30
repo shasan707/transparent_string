@@ -102,6 +102,9 @@
       <select id="thumb"><option value="bass">Chord's bass string</option><option value="near">String it is over</option></select>
     </label>
     <label class="f-only">Finger sensitivity <input type="range" id="sens" min="0" max="1" step="0.01" value="0.6"></label>
+    <label class="g-only">Look
+      <select id="look"><option value="water">Clear water</option><option value="wood">Wood</option></select>
+    </label>
     <label>Sound
       <select id="sound"><option value="steel">Steel strings</option><option value="nylon">Nylon strings</option><option value="synth">Synthesised</option></select>
     </label>
@@ -110,7 +113,7 @@
     <label class="chk"><input type="checkbox" id="front" checked> Hands in front of instrument</label>
     <label class="chk"><input type="checkbox" id="skel" checked> Show finger tracking</label>
     <label>Volume <input type="range" id="vol" min="0" max="1" step="0.01" value="0.8"></label>
-    <label>Opacity <input type="range" id="opacity" min="0.2" max="1" step="0.01" value="0.7"></label>
+    <label>Opacity <input type="range" id="opacity" min="0.2" max="1" step="0.01" value="0.85"></label>
     <label class="g-only">Size <input type="range" id="size" min="0.5" max="1.4" step="0.01" value="1"></label>
     <div class="row"><button id="reset">Reset position</button><button id="full">Fullscreen</button></div>
   </section>
@@ -121,7 +124,7 @@
 <div id="start">
   <div class="card">
     <h1>Transparent Strings</h1>
-    <p>A see-through guitar and harp over your webcam picture. Play them with your hands.</p>
+    <p>A guitar made of clear water, and a harp, over your webcam picture. Play them with your hands.</p>
     <ul>
       <li><b>Stand back</b> &mdash; once the camera sees your shoulders, the guitar hangs on your body and moves with you.</li>
       <li><b>Pluck</b> &mdash; hold your picking hand over the strings. The thumb plays the bass string; index, middle and ring fingers each play one of the three thin strings. Flick a finger toward your palm to sound its string.</li>
@@ -170,7 +173,7 @@ const SCALES = {
 const HARP_N = 14, HARP_ROOT = 48;                    // 14 strings from C3
 
 /* ------------------------------------------------------------------ state */
-const S = { mode:'guitar', lefty:false, chordSet:'Key of G', chord:0, scale:'Pentatonic', pluck:{ guitar:'finger', harp:'all' }, thumb:'bass', sens:.6, skeleton:true, fret:'shape', advance:true, sound:'steel', handsFront:true, follow:true, size:1, volume:.8, opacity:.7 };
+const S = { mode:'guitar', lefty:false, chordSet:'Key of G', chord:0, scale:'Pentatonic', pluck:{ guitar:'finger', harp:'all' }, thumb:'bass', sens:.6, skeleton:true, fret:'shape', advance:true, sound:'steel', handsFront:true, follow:true, size:1, volume:.8, opacity:.85, look:'water' };
 const DEFAULT_PLACE = () => ({
   guitar: { p:{ x:.10, y:.48 }, q:{ x:.72, y:.66 } },   // p = left point, q = right point (nut & bridge)
   harp:   { p:{ x:.14, y:.16 }, q:{ x:.86, y:.88 } },   // p = top-left, q = bottom-right
@@ -445,6 +448,7 @@ function pluck(s, vel, t, dir, delay) {
   s.t0 = T();
   if (s.muted) { s.amp = s.maxAmp * .2; return; }
   s.amp = s.maxAmp * (0.35 + 0.65 * vel);
+  if (S.mode === 'guitar') ripple(s, t, vel);
   playString(s, vel, delay);
   pluckCount++; pluckLog.push(s.i); if (pluckLog.length > 24) pluckLog.shift();
   if (plan.complete && realFretting() && ++plan.plucks >= 4) plan.done = true;   // the chord was held and played cleanly
@@ -768,15 +772,198 @@ function bodyPath(g) {
   g.closePath();
 }
 
-// The guitar itself never changes, so it is painted once into an off-screen picture and reused every frame.
-let sprite = null;
-function guitarSprite(L) {
-  if (sprite && sprite.dpr === DPR && Math.abs(sprite.L - L) / L < 0.03) return sprite.c;
+function neckHeadPath(g) {                                             // fretboard and headstock as one outline
+  const h0 = hw(0), e = hw(NECK_END);
+  g.moveTo(NECK_END, -e); g.lineTo(-0.006, -h0);
+  g.bezierCurveTo(-0.02, -h0 * 1.1, -0.024, -h0 * 1.5, -0.045, -h0 * 1.55);
+  g.lineTo(-0.125, -h0 * 1.45); g.quadraticCurveTo(-0.15, 0, -0.125, h0 * 1.45); g.lineTo(-0.045, h0 * 1.55);
+  g.bezierCurveTo(-0.024, h0 * 1.5, -0.02, h0 * 1.1, -0.006, h0);
+  g.lineTo(NECK_END, e); g.closePath();
+}
+
+// The guitar itself never changes, so its picture is painted once per look into an off-screen canvas and reused every frame.
+const sprites = {};
+function guitarSprite(L, look) {
+  const sp = sprites[look];
+  if (sp && sp.dpr === DPR && Math.abs(sp.L - L) / L < 0.03) return sp.c;
   const k = L * DPR, c = document.createElement('canvas');
   c.width = Math.ceil((U1 - U0) * k); c.height = Math.ceil((V1 - V0) * k);
   const g = c.getContext('2d');
   g.scale(k, k); g.translate(-U0, -V0);
   g.lineJoin = 'round';
+  (look === 'water' ? paintGlass : paintWood)(g);
+  sprites[look] = { c, L, dpr:DPR };
+  return c;
+}
+
+// Water look: the fittings only, as fine pale lines; the water itself is drawn by the shader further down.
+function paintGlass(g) {
+  const h0 = hw(0), ink = 'rgba(8,28,48,.24)';
+  for (const path of [bodyPath, neckHeadPath]) {                     // a thin outline keeps the shape readable on a busy background
+    g.beginPath(); path(g);
+    g.lineWidth = 0.0075; g.strokeStyle = ink; g.stroke();
+    g.lineWidth = 0.003; g.strokeStyle = 'rgba(255,255,255,.72)'; g.stroke();
+  }
+  g.beginPath(); g.arc(0.775, 0, 0.066, 0, TAU);                     // sound hole
+  g.lineWidth = 0.0075; g.strokeStyle = ink; g.stroke(); g.lineWidth = 0.0032; g.strokeStyle = 'rgba(255,255,255,.8)'; g.stroke();
+  g.beginPath(); g.arc(0.775, 0, 0.082, 0, TAU); g.lineWidth = 0.0016; g.strokeStyle = 'rgba(255,255,255,.45)'; g.stroke();
+  g.beginPath(); g.roundRect(0.99, -0.108, 0.042, 0.216, 0.012);     // bridge, saddle, pins
+  g.fillStyle = 'rgba(255,255,255,.2)'; g.fill(); g.lineWidth = 0.0022; g.strokeStyle = 'rgba(255,255,255,.75)'; g.stroke();
+  g.fillStyle = 'rgba(255,255,255,.9)'; g.fillRect(0.997, -0.084, 0.006, 0.168);
+  for (let i = 0; i < 6; i++) { g.beginPath(); g.arc(1.022, (i - 2.5) * SP, 0.0048, 0, TAU); g.fillStyle = 'rgba(255,255,255,.85)'; g.fill(); }
+  for (const [u, side] of POSTS) {                                   // tuners
+    g.beginPath(); g.moveTo(u, side * h0 * 1.45); g.lineTo(u, side * h0 * 2.0); g.lineWidth = 0.0035; g.strokeStyle = 'rgba(255,255,255,.7)'; g.stroke();
+    g.beginPath(); g.ellipse(u, side * h0 * 2.08, 0.011, 0.0075, 0, 0, TAU); g.fillStyle = 'rgba(255,255,255,.4)'; g.fill(); g.lineWidth = 0.0018; g.strokeStyle = 'rgba(255,255,255,.85)'; g.stroke();
+  }
+  g.fillStyle = 'rgba(255,255,255,.5)';                              // inlays, frets, nut
+  for (const k of [3, 5, 7, 9, 12, 15, 17, 19]) {
+    const u = (fretU(k - 1) + fretU(k)) / 2;
+    for (const v of k === 12 ? [-0.028, 0.028] : [0]) { g.beginPath(); g.arc(u, v, 0.008, 0, TAU); g.fill(); }
+  }
+  for (let k = 1; k <= 20; k++) {
+    const u = fretU(k);
+    g.beginPath(); g.moveTo(u + 0.0022, -hw(u)); g.lineTo(u + 0.0022, hw(u)); g.lineWidth = 0.003; g.strokeStyle = ink; g.stroke();
+    g.beginPath(); g.moveTo(u, -hw(u)); g.lineTo(u, hw(u)); g.lineWidth = 0.0026; g.strokeStyle = 'rgba(255,255,255,.62)'; g.stroke();
+  }
+  g.fillStyle = 'rgba(255,255,255,.95)'; g.fillRect(-0.009, -h0 - 0.002, 0.011, 2 * h0 + 0.004);
+  POSTS.forEach(([u, side], i) => {                                  // each string's tail, from the nut to its tuning post
+    g.beginPath(); g.moveTo(0, (i - 2.5) * SP * 0.72); g.lineTo(u, side * h0 * 0.92);
+    g.lineWidth = stringW(i) * 0.9; g.strokeStyle = STRING_COLORS[i]; g.stroke();
+    g.beginPath(); g.arc(u, side * h0 * 0.92, 0.006, 0, TAU); g.fillStyle = 'rgba(255,255,255,.9)'; g.fill();
+  });
+}
+
+/* ------------------------------------------------------------------ water */
+// The guitar as a body of clear water. A small shader treats its outline as a rounded pool: the camera picture is
+// bent where the surface slopes, the edge catches the light, and each plucked string sends a ripple across it.
+const water = { ok:null, c:null, gl:null, uni:{}, L:0, q:0, videoTex:null, rips:[], n:0 };
+const WATER_VS = 'attribute vec2 aPos; varying vec2 vUv; void main() { vUv = vec2(aPos.x * .5 + .5, .5 - aPos.y * .5); gl_Position = vec4(aPos, 0., 1.); }';
+const WATER_FS = `
+precision highp float;
+varying vec2 vUv;
+uniform sampler2D uShape, uVideo;
+uniform mat3 uToVideo;
+uniform vec2 uTexel, uSize, uLight;
+uniform float uTime, uHasVideo, uStrength;
+uniform vec4 uRip[6];
+float hgt(vec2 uv) {                                   // surface height: rounded body, thinner neck, a dip at the sound hole
+  vec3 s = texture2D(uShape, uv).rgb;
+  float b = s.r * (2. - s.r), n = s.g * (2. - s.g), o = s.b * (2. - s.b);
+  return max(b * (1. - .5 * o), n * .62);
+}
+void main() {
+  vec3 s = texture2D(uShape, vUv).rgb;
+  float cover = max(s.r, s.g);
+  vec2 e = uTexel * 2.;
+  float h = hgt(vUv), body = s.r * (2. - s.r);
+  vec2 grad = vec2(hgt(vUv + vec2(e.x, 0.)) - hgt(vUv - vec2(e.x, 0.)), hgt(vUv + vec2(0., e.y)) - hgt(vUv - vec2(0., e.y))) / (2. * e * uSize);
+  vec2 p = vUv * uSize;                                // position in guitar lengths
+  vec2 n2 = -grad * .028;
+  n2 += (.045 + .035 * body) * smoothstep(0., .5, h) * vec2(                 // slow swell, so it reads as water rather than glass
+    sin(p.x * 46. + uTime * 1.7 + 2. * sin(p.y * 31. + uTime * .9)),
+    cos(p.y * 52. - uTime * 1.3 + 2. * sin(p.x * 27. - uTime * .6)));
+  for (int i = 0; i < 6; i++) {                        // rings spreading from plucked strings
+    vec4 r = uRip[i];
+    vec2 dl = p - r.xy; float d = length(dl), front = r.z * .42;
+    float q = (d - front) * 22., ring = exp(-q * q) * exp(-r.z * 2.2) * r.w;
+    n2 += dl / max(d, .001) * cos((d - front) * 95.) * ring * .6 * body;
+  }
+  vec3 n = normalize(vec3(n2, 1.));
+  vec2 vuv = (uToVideo * vec3(vUv - n.xy * (.05 * uStrength) / uSize, 1.)).xy;
+  vec3 bg = uHasVideo > .5 ? texture2D(uVideo, clamp(vuv, 0., 1.)).rgb : vec3(.137, .149, .169);
+  float toward = dot(n.xy, uLight);                    // > 0 where the surface leans toward the light
+  vec3 col = bg * mix(vec3(1.), vec3(.76, .91, 1.), .32 * uStrength * h);
+  col *= 1. - .4 * uStrength * clamp(toward, 0., 1.);                        // the lit side sits in the water's own shade
+  col += vec3(.85, .95, 1.) * .34 * uStrength * clamp(-toward, 0., 1.);      // and light gathers on the far side
+  col += pow(max(dot(n, normalize(vec3(uLight * .75, .66) + vec3(0., 0., 1.))), 0.), 90.) * .95 * uStrength;   // glint
+  float edge = 1. - n.z;
+  col += vec3(.9, .97, 1.) * edge * edge * .4 * uStrength;                   // bright rim
+  float a = smoothstep(0., .05, cover);
+  gl_FragColor = vec4(col * a, a);
+}`;
+
+// Height map for the shader: red = body, green = neck and headstock, blue = sound hole. Each rises from 0 at its
+// outline to full a little way in ("difference" strokes of growing width subtract one even step each).
+function waterShape() {
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 352;
+  const g = c.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height);
+  g.scale(c.width / (U1 - U0), c.height / (V1 - V0)); g.translate(-U0, -V0);
+  const layer = (path, ch, bevel) => {
+    const rgb = v => `rgb(${ch === 0 ? v : 0},${ch === 1 ? v : 0},${ch === 2 ? v : 0})`;
+    g.save(); g.beginPath(); path(g);
+    g.globalCompositeOperation = 'lighter'; g.fillStyle = rgb(255); g.fill(); g.clip();
+    g.globalCompositeOperation = 'difference'; g.strokeStyle = rgb(15); g.lineJoin = 'round';
+    for (let i = 17; i >= 1; i--) { g.lineWidth = 2 * bevel * i / 17; g.stroke(); }
+    g.restore();
+  };
+  layer(bodyPath, 0, .04); layer(neckHeadPath, 1, .022); layer(g2 => g2.arc(0.775, 0, 0.066, 0, TAU), 2, .028);
+  return c;
+}
+
+function waterInit() {
+  if (water.ok !== null) return water.ok;
+  try {
+    const c = document.createElement('canvas'), gl = c.getContext('webgl', { alpha:true, premultipliedAlpha:true, antialias:false, depth:false, stencil:false });
+    if (!gl) throw new Error('WebGL is not available');
+    const prog = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, WATER_VS], [gl.FRAGMENT_SHADER, WATER_FS]]) {
+      const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+      gl.attachShader(prog, sh);
+    }
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    gl.useProgram(prog);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, 'aPos'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    const tex = unit => {
+      const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      return t;
+    };
+    const shape = waterShape();
+    tex(0); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, shape);
+    water.videoTex = tex(1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([35, 38, 43, 255]));
+    for (const n of ['uShape', 'uVideo', 'uToVideo', 'uTexel', 'uSize', 'uLight', 'uTime', 'uHasVideo', 'uStrength', 'uRip']) water.uni[n] = gl.getUniformLocation(prog, n);
+    gl.uniform1i(water.uni.uShape, 0); gl.uniform1i(water.uni.uVideo, 1);
+    gl.uniform2f(water.uni.uTexel, 1 / shape.width, 1 / shape.height); gl.uniform2f(water.uni.uSize, U1 - U0, V1 - V0);
+    c.addEventListener('webglcontextlost', e => { e.preventDefault(); water.ok = false; console.warn('Water look lost its graphics context; showing the wooden guitar'); });
+    Object.assign(water, { c, gl, ok:true });
+  } catch (e) { console.warn('Water look unavailable, showing the wooden guitar', e); water.ok = false; }
+  return water.ok;
+}
+
+function ripple(s, t, vel) {                                           // a ring on the water where a string was plucked
+  const u = clamp(t, .6, 1.02);
+  water.rips[water.n++ % 6] = { x:u - U0, y:(s.i - 2.5) * SP * lerp(.72, 1, u) - V0, t0:T(), w:.45 + .55 * vel };
+}
+
+const RIP = new Float32Array(24);
+function waterRender(now) {
+  const g = geo, L = g.len, gl = water.gl, c = water.c, q = Math.min(DPR, 1.25);
+  if (water.q !== q || Math.abs(water.L - L) / L > .03) {              // the drawing surface follows the guitar's size on screen
+    water.q = q; water.L = L;
+    c.width = Math.min(2048, Math.ceil((U1 - U0) * L * q)); c.height = Math.min(1024, Math.ceil((V1 - V0) * L * q));
+    gl.viewport(0, 0, c.width, c.height);
+  }
+  const live = camOn && video.readyState >= 2 && video.videoWidth > 0;
+  if (live) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, water.videoTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video); }
+  // picture coordinates (0..1 across the guitar sprite) → screen → the mirrored, cover-fitted camera frame
+  const vw = video.videoWidth || W, vh = video.videoHeight || H, sc = Math.max(W / vw, H / vh), dw = vw * sc, dh = vh * sc, ox = (W - dw) / 2, oy = (H - dh) / 2;
+  const SU = (U1 - U0) * L, SV = (V1 - V0) * L, cx = g.nx + (U0 * g.dx + V0 * g.px) * L, cy = g.ny + (U0 * g.dy + V0 * g.py) * L;
+  gl.uniformMatrix3fv(water.uni.uToVideo, false, [-SU * g.dx / dw, SU * g.dy / dh, 0, -SV * g.px / dw, SV * g.py / dh, 0, 1 - (cx - ox) / dw, (cy - oy) / dh, 1]);
+  const lx = -.59, ly = -.81;                                          // the light comes from the upper left of the screen
+  gl.uniform2f(water.uni.uLight, lx * g.dx + ly * g.dy, lx * g.px + ly * g.py);
+  gl.uniform1f(water.uni.uTime, now % 1000); gl.uniform1f(water.uni.uHasVideo, live ? 1 : 0); gl.uniform1f(water.uni.uStrength, S.opacity);
+  RIP.fill(0);
+  water.rips.forEach((r, i) => { const age = now - r.t0; if (age < 2.5) RIP.set([r.x, r.y, age, r.w], i * 4); });
+  gl.uniform4fv(water.uni.uRip, RIP);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+
+function paintWood(g) {
 
   // body: spruce top, darker toward the edges, with grain running along the strings
   g.save();
@@ -852,18 +1039,23 @@ function guitarSprite(L) {
     g.lineWidth = stringW(i) * 0.9; g.strokeStyle = STRING_COLORS[i]; g.stroke();
     g.beginPath(); g.arc(u, side * h0 * 0.92, 0.0065, 0, TAU); g.fillStyle = '#d2d2d0'; g.fill(); g.lineWidth = 0.0015; g.strokeStyle = '#6f6f6f'; g.stroke();
   });
-
-  sprite = { c, L, dpr:DPR };
-  return c;
 }
 
 /* ------------------------------------------------------------------ drawing */
-function drawGuitar(fade) {
+function drawGuitar(fade, now) {
   const g = geo, L = g.len;
   ctx.save();
-  ctx.globalAlpha = S.opacity * fade;
   ctx.transform(L * g.dx, L * g.dy, L * g.px, L * g.py, g.nx, g.ny);   // unit space: u along the strings, v across
-  ctx.drawImage(guitarSprite(L), U0, V0, U1 - U0, V1 - V0);
+  if (S.look === 'water' && waterInit()) {
+    waterRender(now);                                                 // the opacity slider sets how strongly the water shows
+    ctx.globalAlpha = fade;
+    ctx.drawImage(water.c, U0, V0, U1 - U0, V1 - V0);
+    ctx.globalAlpha = fade * clamp(S.opacity + .25, 0, 1);
+    ctx.drawImage(guitarSprite(L, 'water'), U0, V0, U1 - U0, V1 - V0);
+  } else {
+    ctx.globalAlpha = S.opacity * fade;
+    ctx.drawImage(guitarSprite(L, 'wood'), U0, V0, U1 - U0, V1 - V0);
+  }
   ctx.restore();
 }
 
@@ -1169,7 +1361,7 @@ function render(now) {
   ctx.clearRect(0, 0, W, H);
   ctx.globalAlpha = 1;
   const fade = clamp((now - appearT0) / .35, 0, 1), guitar = S.mode === 'guitar';
-  if (guitar) drawGuitar(fade); else drawHarp(fade);
+  if (guitar) drawGuitar(fade, now); else drawHarp(fade);
   for (const s of strings) drawString(s, now, fade);
   if (guitar) drawChordShape(fade);
   if (S.handsFront) cutHands(now);
@@ -1281,6 +1473,7 @@ $('#thumb').onchange = e => { S.thumb = e.target.value; };
 $('#sens').oninput = e => { S.sens = +e.target.value; };
 $('#skel').onchange = e => { S.skeleton = e.target.checked; };
 $('#sound').onchange = e => { S.sound = e.target.value; loadSamples(S.sound); };
+$('#look').onchange = e => { S.look = e.target.value; };
 $('#follow').onchange = e => { S.follow = e.target.checked; body.on = false; };
 $('#size').oninput = e => { S.size = +e.target.value; };
 $('#front').onchange = e => { S.handsFront = e.target.checked; };
@@ -1371,11 +1564,13 @@ addEventListener('resize', resize);
 window.app = {
   feed:(res, t) => ingest(res, t ?? T()),
   feedPose:(res, t) => ingestPose(res, t ?? T()),
+  pixel:(x, y) => [...ctx.getImageData(Math.round(x * DPR), Math.round(y * DPR), 1, 1).data],
   get info() {
     return {
       mode:S.mode, chord:CHORD_SETS[S.chordSet][S.chord], plucks:pluckCount, hands:hands.length, place, W, H,
       pluck:S.pluck[S.mode], follow:S.follow, bodyOn:body.on, tilt:body.tilt, poser:!!poser, sound:S.sound,
       samples:Object.fromEntries(Object.entries(samples).map(([k, b]) => [k, `${b.state}:${b.notes.size}`])),
+      look:S.look, water:water.ok, ripples:water.rips.length,
       fret:S.fret, real:realFretting(), fretHand:!!fretHand, sub:subText, midis:strings.map(s => s.midi),
       plan:{ name:plan.name, complete:plan.complete, plucks:plan.plucks, done:plan.done, fingers:plan.fingers.map(f => ({ finger:f.finger, fret:f.fret, strs:f.strs, on:f.on, ...fretTarget(f) })) },
       log:pluckLog.slice(), thumb:thumbTarget, picking:hands.filter(h => h.picking).length,
