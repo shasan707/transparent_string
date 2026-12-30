@@ -42,10 +42,15 @@
   #panel input[type=checkbox] { accent-color:var(--accent); }
   .row { display:flex; gap:6px; } .row button { flex:1; }
   #chord {
-    position:absolute; top:60px; left:50%; transform:translateX(-50%);
-    font-size:52px; font-weight:700; line-height:1; padding:4px 22px 8px; border-radius:14px;
-    background:rgba(20,22,26,.6);
+    position:absolute; top:60px; left:50%; transform:translateX(-50%); text-align:center;
+    padding:4px 16px 8px; border-radius:14px; background:rgba(20,22,26,.6);
   }
+  #chordname { font-size:52px; font-weight:700; line-height:1; }
+  #chordsub { font-size:13.5px; font-weight:600; margin-top:3px; white-space:nowrap; }
+  #chordsub:empty { display:none; }
+  #chordbar { display:flex; gap:4px; justify-content:center; margin-top:7px; pointer-events:auto; }
+  #chordbar button { border:1px solid rgba(255,255,255,.2); background:rgba(255,255,255,.08); border-radius:7px; padding:2px 9px; font-size:12.5px; cursor:pointer; }
+  #chordbar button.on { background:var(--accent); color:#06121f; border-color:transparent; font-weight:600; }
   #chord.pop { animation:pop .25s ease-out; }
   @keyframes pop { from { transform:translateX(-50%) scale(1.3); } to { transform:translateX(-50%) scale(1); } }
   #hint {
@@ -53,7 +58,7 @@
     padding:6px 14px; border-radius:99px; font-size:12.5px; text-align:center;
     background:rgba(20,22,26,.7); border:1px solid rgba(255,255,255,.1);
   }
-  body.mode-guitar .h-only, body.mode-harp .g-only, body:not(.pluck-finger) .f-only { display:none !important; }
+  body.mode-guitar .h-only, body.mode-harp .g-only, body:not(.pluck-finger) .f-only, body:not(.fret-shape) .s-only { display:none !important; }
 
   #start { position:fixed; inset:0; display:grid; place-items:center; padding:20px; background:rgba(16,18,21,.86); transition:opacity .4s; z-index:5; }
   #start.hide { opacity:0; pointer-events:none; }
@@ -67,7 +72,7 @@
   #nocam { background:transparent; border:1px solid rgba(255,255,255,.3); }
   .fine { font-size:12px; opacity:.6; margin:16px 0 0; }
   #err { color:#ffb199; font-size:13px; margin:12px 0 0; min-height:1em; }
-  @media (max-width:760px) { #panel { top:auto; bottom:54px; } #chord { font-size:42px; } }
+  @media (max-width:760px) { #panel { top:auto; bottom:54px; } #chordname { font-size:42px; } }
 </style>
 </head>
 <body class="mode-guitar">
@@ -85,6 +90,10 @@
   </nav>
   <section class="glass" id="panel">
     <label class="g-only">Chords <select id="chordset"></select></label>
+    <label class="g-only">Chord hand
+      <select id="fretmode"><option value="shape">Finger shapes</option><option value="slide">Slide along the neck</option></select>
+    </label>
+    <label class="chk g-only s-only"><input type="checkbox" id="advance" checked> Next chord after 4 clean notes</label>
     <label class="h-only">Scale <select id="scale"></select></label>
     <label>Pluck with
       <select id="pluck"></select>
@@ -105,7 +114,7 @@
     <label class="g-only">Size <input type="range" id="size" min="0.5" max="1.4" step="0.01" value="1"></label>
     <div class="row"><button id="reset">Reset position</button><button id="full">Fullscreen</button></div>
   </section>
-  <div id="chord" class="g-only">G</div>
+  <div id="chord" class="g-only"><div id="chordname">G</div><div id="chordsub"></div><div id="chordbar"></div></div>
   <footer id="hint"></footer>
 </div>
 
@@ -116,7 +125,7 @@
     <ul>
       <li><b>Stand back</b> &mdash; once the camera sees your shoulders, the guitar hangs on your body and moves with you.</li>
       <li><b>Pluck</b> &mdash; hold your picking hand over the strings. The thumb plays the bass string; index, middle and ring fingers each play one of the three thin strings. Flick a finger toward your palm to sound its string.</li>
-      <li><b>Chords</b> &mdash; rest your other hand on the neck. Where it sits picks the chord, and dots show the real fingering.</li>
+      <li><b>Chords</b> &mdash; numbered dots on the neck show where each fingertip goes (1 = index &hellip; 4 = little finger). A dot turns green when your finger is on it, and a close-up of the first frets shows your fingertips. Strings whose finger is not in place sound open, as on a real guitar.</li>
       <li><b>Strum instead</b> &mdash; choose &ldquo;Pick (pinch)&rdquo; under <i>Pluck with</i>, pinch thumb and index finger and sweep across the strings.</li>
     </ul>
     <button id="go">Start camera</button>
@@ -135,7 +144,7 @@ const T = () => performance.now() / 1000;
 const rnd = i => { const x = Math.sin(i * 12.9898) * 43758.5453; return x - Math.floor(x); };
 
 const video = $('#cam'), canvas = $('#fx'), ctx = canvas.getContext('2d');
-const statusEl = $('#status'), chordEl = $('#chord'), hintEl = $('#hint');
+const statusEl = $('#status'), chordEl = $('#chord'), chordNameEl = $('#chordname'), hintEl = $('#hint');
 let W = 0, H = 0, DPR = 1;
 
 /* ------------------------------------------------------------------ music */
@@ -161,7 +170,7 @@ const SCALES = {
 const HARP_N = 14, HARP_ROOT = 48;                    // 14 strings from C3
 
 /* ------------------------------------------------------------------ state */
-const S = { mode:'guitar', lefty:false, chordSet:'Key of G', chord:0, scale:'Pentatonic', pluck:{ guitar:'finger', harp:'all' }, thumb:'bass', sens:.6, skeleton:true, sound:'steel', handsFront:true, follow:true, size:1, volume:.8, opacity:.7 };
+const S = { mode:'guitar', lefty:false, chordSet:'Key of G', chord:0, scale:'Pentatonic', pluck:{ guitar:'finger', harp:'all' }, thumb:'bass', sens:.6, skeleton:true, fret:'shape', advance:true, sound:'steel', handsFront:true, follow:true, size:1, volume:.8, opacity:.7 };
 const DEFAULT_PLACE = () => ({
   guitar: { p:{ x:.10, y:.48 }, q:{ x:.72, y:.66 } },   // p = left point, q = right point (nut & bridge)
   harp:   { p:{ x:.14, y:.16 }, q:{ x:.86, y:.88 } },   // p = top-left, q = bottom-right
@@ -202,27 +211,32 @@ function syncPluckUI() {
 
 function setHint() {
   const mode = S.pluck[S.mode];
-  const how = { finger:'Hold your picking hand over the strings and flick a finger toward your palm: thumb (p) plays the bass string, index (i), middle (m) and ring (a) play the three thin strings',
+  const how = { finger:'Flick a finger toward your palm to pluck: thumb (p) plays the bass string, index (i), middle (m) and ring (a) the three thin strings',
     pick:'Pinch thumb and index like holding a pick, then sweep across the strings', all:'Sweep or pluck the strings with your fingertips', index:'Pluck the strings with your index finger' }[mode];
+  const chordHow = S.fret === 'shape' ? 'put your other hand\'s fingertips on the numbered dots' : 'rest your other hand on the neck to pick a chord';
   hintEl.textContent = S.mode === 'guitar'
-    ? `${how} · rest your other hand on the neck to pick a chord${mode === 'finger' ? '' : mode === 'pick' ? ' · lay an open hand on the strings to mute' : ' · a closed fist passes through silently'}`
+    ? `${how} · ${chordHow}${mode === 'finger' ? '' : mode === 'pick' ? ' · lay an open hand on the strings to mute' : ' · a closed fist passes through silently'}`
     : `${how} · drag the harp with the mouse to move it, scroll to resize`;
 }
 
 function mouseStatus() {
   if (mouseOnly) statusEl.textContent = S.mode === 'guitar'
-    ? 'Mouse mode · sweep across the strings · click the neck or press 1–6 for chords'
+    ? `Mouse mode · sweep across the strings · ${S.fret === 'shape' ? 'click a chord name' : 'click the neck'} or press 1–6 for chords`
     : 'Mouse mode · sweep across the strings';
 }
 
 function applyTuning() {
   if (S.mode === 'guitar') {
     const name = CHORD_SETS[S.chordSet][S.chord], shape = CHORDS[name];
-    strings.forEach((s, i) => {
-      s.muted = shape[i] < 0; s.midi = OPEN[i] + Math.max(0, shape[i]);
+    if (plan.name !== name) plan = { name, fingers:fingering(shape), complete:false, plucks:0, done:false, onT:-9 };
+    const real = realFretting();
+    strings.forEach((s, i) => {                                       // a string is fretted only while its finger is in place
+      const held = shape[i] > 0 && (!real || plan.fingers.some(f => f.on && f.strs.includes(i)));
+      s.muted = shape[i] < 0; s.midi = OPEN[i] + (held ? shape[i] : 0);
       s.color = STRING_COLORS[i]; s.pan = (i - 2.5) * 0.1;
     });
-    chordEl.textContent = name;
+    chordNameEl.textContent = name;
+    for (const b of $('#chordbar').children) b.classList.toggle('on', +b.dataset.k === S.chord);
   } else {
     const sc = SCALES[S.scale];
     strings.forEach((s, i) => {
@@ -232,6 +246,13 @@ function applyTuning() {
     });
   }
   for (const s of strings) { s.freq = mtof(s.midi); s.fv = 5 + (s.midi - 40) * 0.22; }
+  chordSub();
+}
+
+function retune() {                                                   // after a chord or finger change, stop only the notes that changed
+  const before = strings.map(s => s.muted ? -1 : s.midi);
+  applyTuning();
+  strings.forEach((s, i) => { if (s.voice && before[i] !== (s.muted ? -1 : s.midi)) { stopVoice(s, undefined, .035); s.amp *= .3; } });
 }
 
 function layout(clear = true) {
@@ -284,11 +305,7 @@ function setChord(k) {
   const names = CHORD_SETS[S.chordSet];
   k = clamp(k, 0, names.length - 1);
   if (k === S.chord) return;
-  const before = strings.map(s => s.muted ? -1 : s.midi);
-  S.chord = k; applyTuning();
-  strings.forEach((s, i) => {                                       // lifting a finger off a string stops its old note
-    if (s.voice && before[i] !== (s.muted ? -1 : s.midi)) { stopVoice(s, undefined, .035); s.amp *= .3; }
-  });
+  S.chord = k; retune();
   chordEl.classList.remove('pop'); void chordEl.offsetWidth; chordEl.classList.add('pop');
 }
 
@@ -430,6 +447,7 @@ function pluck(s, vel, t, dir, delay) {
   s.amp = s.maxAmp * (0.35 + 0.65 * vel);
   playString(s, vel, delay);
   pluckCount++; pluckLog.push(s.i); if (pluckLog.length > 24) pluckLog.shift();
+  if (plan.complete && realFretting() && ++plan.plucks >= 4) plan.done = true;   // the chord was held and played cleanly
 }
 
 // A probe (the pick, a fingertip or the mouse) plucks a string when it moves from one side of it to the other.
@@ -467,6 +485,79 @@ function muteCheck(h, now) {
   if (h.fist || t < .56 || t > 1.06 || Math.abs(d) > .09 || h.speed > H * .35) { h.restT = now; return; }
   if (now - h.restT < .12) return;
   for (const s of strings) if (s.voice) { stopVoice(s, undefined, .03); s.amp *= .15; }
+}
+
+/* ------------------------------------------------------------------ fretting hand */
+// The chord hand works as on a real guitar: every fingertip has its own place on the fretboard, and a string is
+// fretted only while its finger is there. A webcam cannot tell neighbouring strings apart at this size, so a finger
+// counts as in place when it is at the right fret and close to the right string.
+const FRET_TIPS = [8, 12, 16, 20], FRET_TOL = .036;                  // index … little finger; tolerance in guitar lengths
+let plan = { name:'', fingers:[], complete:false, plucks:0, done:false, onT:-9 }, fretHand = null, tracked = false, subText = '';
+const realFretting = () => S.fret === 'shape' && tracked;            // with the mouse alone, the chord is simply held for you
+
+function fingering(shape) {                                           // which finger goes where, the way the chord is usually taught
+  const notes = []; shape.forEach((f, i) => { if (f > 0) notes.push({ f, i }); });
+  const out = []; if (!notes.length) return out;
+  const min = Math.min(...notes.map(n => n.f)), barre = notes.length > 4;
+  let rest = notes;
+  if (barre) { out.push({ finger:1, fret:min, strs:notes.filter(n => n.f === min).map(n => n.i) }); rest = notes.filter(n => n.f !== min); }
+  rest.sort((a, b) => a.f - b.f || a.i - b.i);
+  for (const n of rest) {
+    const last = out.length ? out[out.length - 1].finger : 0;
+    out.push({ finger:Math.min(4, Math.max(last + 1, barre ? 1 + n.f - min : 0)), fret:n.f, strs:[n.i] });
+  }
+  for (const f of out) {                                              // fingers sharing a fret sit one behind the other
+    const same = out.filter(o => o.fret === f.fret && o.strs.length === 1), k = same.indexOf(f);
+    f.at = k < 0 || same.length < 2 ? .6 : lerp(.32, .86, k / (same.length - 1));
+    f.on = false; f.offT = -9; f.e = Infinity;
+  }
+  return out;
+}
+
+function fretTarget(f) {                                              // where that fingertip belongs, on screen
+  const u = lerp(fretU(f.fret - 1), fretU(f.fret), f.at), s = strings[f.strs[0]];
+  return { x:lerp(s.ax, s.bx, u), y:lerp(s.ay, s.by, u), u };
+}
+
+function updateFretHand(live, now) {
+  const g = geo; g.capo = -1;
+  let hand = null, best = .2;
+  for (const h of live) {                                             // the hand whose fingertips are over the neck
+    if (h.picking) continue;
+    const rx = h.tipC.x - g.nx, ry = h.tipC.y - g.ny, t = (rx * g.dx + ry * g.dy) / g.len, d = Math.abs(rx * g.px + ry * g.py) / g.len;
+    if (t > -.1 && t < .62 && d < best) { best = d; hand = h; }
+  }
+  fretHand = hand;
+  const tol = g.len * FRET_TOL;
+  let changed = false, on = 0;
+  for (const f of plan.fingers) {
+    let hit = false;
+    if (hand) {
+      const tg = fretTarget(f), p = hand.pts[FRET_TIPS[f.finger - 1]];
+      f.e = Math.hypot(p.x - tg.x, p.y - tg.y);
+      hit = f.e < tol * (f.on ? 1.4 : 1);                             // a little slack once it is on, so it does not flicker
+    } else f.e = Infinity;
+    if (hit) f.offT = now;
+    const state = hit || now - f.offT < .15;                          // ride out one bad frame
+    if (state !== f.on) { f.on = state; changed = true; }
+    if (f.on) on++;
+  }
+  plan.complete = plan.fingers.length > 0 && on === plan.fingers.length;
+  if (on) plan.onT = now;
+  if (changed) retune();
+  if (plan.done && S.advance && now - plan.onT > (hand ? .35 : 1.2)) setChord((S.chord + 1) % CHORD_SETS[S.chordSet].length);   // hand lifted after a clean chord: on to the next
+  chordSub();
+}
+
+function chordSub() {                                                 // the line under the chord name
+  let t = '';
+  if (S.mode === 'guitar' && realFretting()) {
+    const names = CHORD_SETS[S.chordSet], n = plan.fingers.length, on = plan.fingers.filter(f => f.on).length;
+    t = plan.done && S.advance ? `Good! Lift your hand for ${names[(S.chord + 1) % names.length]}`
+      : plan.complete ? (S.advance ? `Held. Now pluck (${plan.plucks}/4)` : 'Held. Now pluck')
+      : fretHand ? `${on} of ${n} fingers in place` : 'Put your fingertips on the numbers';
+  }
+  if (t !== subText) { subText = t; $('#chordsub').textContent = t; }
 }
 
 /* ------------------------------------------------------------------ fingerstyle */
@@ -543,6 +634,7 @@ function screenMap() {                                               // tracker 
 
 function ingest(res, now) {
   const lms = res.landmarks || [], wls = res.worldLandmarks || [], map = screenMap();
+  if (lms.length && !tracked) { tracked = true; if (S.mode === 'guitar') retune(); }
   const free = new Set(hands);
   lms.forEach((lm, k) => {
     const raw = lm.map(p => map(p));
@@ -562,6 +654,7 @@ function ingest(res, now) {
     h.dt = clamp(now - h.seen, .008, .1); h.seen = now;
     h.speed = stale ? 1e9 : d2(h.palm, oldPalm) / h.dt;
     h.size = d2(h.pts[0], h.pts[9]);
+    h.tipC = { x:0, y:0 }; for (const j of FRET_TIPS) { h.tipC.x += h.pts[j].x / 4; h.tipC.y += h.pts[j].y / 4; }
     const w = h.world = wls[k] || null;
     // pick grip: thumb tip and index tip held together (gap in metres; estimated from the picture when 3-D data is missing)
     const gap = w ? d3(w[4], w[8]) : d2(h.pts[4], h.pts[8]) / h.size * 0.09;
@@ -581,7 +674,7 @@ function ingest(res, now) {
   });
   for (const h of free) if (now - h.seen > 0.22) hands.splice(hands.indexOf(h), 1);
   const live = hands.filter(h => h.seen === now), mode = S.pluck[S.mode];
-  if (S.mode === 'guitar') updateChordHand(live);
+  if (S.mode === 'guitar') S.fret === 'shape' ? updateFretHand(live, now) : updateChordHand(live);
   for (const h of live) {
     if (mode === 'finger') { h.sides.clear(); fingerScan(h, now); }
     else if (mode === 'pick') {
@@ -622,7 +715,8 @@ function followBody(now, dt, fresh) {
   let want = .35;                                                   // neck tilt: lean toward the fretting hand when it is near
   for (const h of hands) {
     if (now - h.seen > .15) continue;
-    const vx = h.palm.x - bx, vy = h.palm.y - by;
+    const q = S.fret === 'shape' && !h.picking && h.tipC ? h.tipC : h.palm;   // aim the neck at the fingertips that are fretting
+    const vx = q.x - bx, vy = q.y - by;
     const along = -(vx * rx + vy * ry) * side, up = -(vx * dx + vy * dy), dist = Math.hypot(along, up);
     if (along > 0 && dist > .45 * geo.len && dist < 1.3 * geo.len) {
       const a = Math.atan2(up, along);
@@ -806,9 +900,11 @@ function drawString(s, now, fade) {
 function drawChordShape(fade) {
   const shape = CHORDS[CHORD_SETS[S.chordSet][S.chord]], spB = geo.len * SP;
   ctx.globalAlpha = fade * clamp(S.opacity + .3, 0, 1);
+  const real = realFretting();
   strings.forEach((s, i) => {
     const f = shape[i];
     if (f > 0) {
+      if (real) return;                                               // numbered targets are drawn instead, on top of the hand
       const u = lerp(fretU(f - 1), fretU(f), .6), x = lerp(s.ax, s.bx, u), y = lerp(s.ay, s.by, u), r = spB * lerp(.72, 1, u) * .44;
       ctx.beginPath(); ctx.arc(x, y, r, 0, TAU);
       ctx.fillStyle = s.color; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = '#141414'; ctx.stroke();
@@ -829,10 +925,11 @@ function drawChordShape(fade) {
 function drawChordLabels(now, fade) {
   const g = geo, L = g.len, names = CHORD_SETS[S.chordSet], n = names.length;
   const at = (u, v) => [g.nx + (g.dx * u + g.px * v) * L, g.ny + (g.dy * u + g.py * v) * L];
+  const slide = S.fret !== 'shape';
   ctx.save();
   ctx.globalAlpha = fade;
   ctx.transform(L * g.dx, L * g.dy, L * g.px, L * g.py, g.nx, g.ny);
-  for (let k = 0; k < n; k++) {                                       // a strip above the neck, one segment per chord
+  for (let k = 0; slide && k < n; k++) {                              // a strip above the neck, one segment per chord
     const u0 = lerp(Z0, Z1, k / n) + .003, u1 = lerp(Z0, Z1, (k + 1) / n) - .003;
     ctx.beginPath(); ctx.moveTo(u0, -hw(u0) - .017); ctx.lineTo(u1, -hw(u1) - .017); ctx.lineTo(u1, -hw(u1) - .007); ctx.lineTo(u0, -hw(u0) - .007); ctx.closePath();
     ctx.fillStyle = k === S.chord ? '#4da6ff' : 'rgba(255,255,255,.45)'; ctx.fill();
@@ -845,7 +942,7 @@ function drawChordLabels(now, fade) {
   }
   ctx.restore();
   ctx.globalAlpha = fade; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  for (let k = 0; k < n; k++) {
+  for (let k = 0; slide && k < n; k++) {
     const um = lerp(Z0, Z1, (k + .5) / n), on = k === S.chord, [x, y] = at(um, -hw(um) - 0.052);
     const fs = clamp(L * .019, 9, 14) + (on ? 3 : 0);                // labels shrink with a small guitar
     ctx.font = `600 ${fs}px "Segoe UI", system-ui, sans-serif`;
@@ -870,6 +967,84 @@ function drawChordLabels(now, fade) {
     ctx.fillStyle = '#fff'; ctx.fillText(label, x, y);
   }
   ctx.globalAlpha = 1;
+}
+
+// Numbered targets for the chord hand, drawn over the hand so they are never hidden, plus the learner's own fingertips.
+function drawFretTargets(now, fade) {
+  const L = geo.len, r = clamp(L * .0135, 6, 13), hand = fretHand && now - fretHand.seen < .2 ? fretHand : null;
+  ctx.globalAlpha = fade;
+  for (const f of plan.fingers) {
+    const tg = fretTarget(f), col = f.on ? '#3ddc84' : '#fff';
+    if (f.strs.length > 1) {                                          // barre: one finger laid across several strings
+      const s2 = strings[f.strs[f.strs.length - 1]];
+      ctx.beginPath(); ctx.moveTo(tg.x, tg.y); ctx.lineTo(lerp(s2.ax, s2.bx, tg.u), lerp(s2.ay, s2.by, tg.u)); ctx.lineCap = 'round';
+      ctx.lineWidth = r * 1.5 + 3; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.stroke();
+      ctx.lineWidth = r * 1.5; ctx.strokeStyle = col; ctx.stroke();
+    }
+    if (hand && !f.on) {                                              // a dashed lead from the fingertip to where it belongs
+      const p = hand.pts[FRET_TIPS[f.finger - 1]];
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(tg.x, tg.y); ctx.setLineDash([5, 4]); ctx.lineCap = 'butt';
+      ctx.lineWidth = 3.4; ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.stroke();
+      ctx.lineWidth = 1.6; ctx.strokeStyle = '#ffd166'; ctx.stroke(); ctx.setLineDash([]);
+    }
+    tipDot(tg, r, col, f.finger, f.on);
+  }
+  if (hand) for (let k = 0; k < 4; k++) {                             // fingertips numbered the way guitar teachers number them
+    const f = plan.fingers.find(o => o.finger === k + 1);
+    tipDot(hand.pts[FRET_TIPS[k]], clamp(hand.size * .1, 6, 12), f ? (f.on ? '#3ddc84' : '#ffd166') : 'rgba(255,255,255,.6)', k + 1, !!(f && f.on));
+  }
+  ctx.globalAlpha = 1;
+}
+
+// A magnified view of the first five frets: the chord's targets and where the tracked fingertips are right now.
+function drawFretInset(now, fade) {
+  const g = geo, L = g.len, hand = fretHand && now - fretHand.seen < .2 ? fretHand : null;
+  const pw = clamp(W * .27, 250, 380), ph = pw * .68, x0 = 14, y0 = H - 70 - ph;
+  const left = x0 + 30, right = x0 + pw - 16, top = y0 + 46, bot = y0 + ph - 52, gap = (bot - top) / 5, uMax = fretU(5) * 1.03;
+  const X = u => S.lefty ? right - u / uMax * (right - left) : left + u / uMax * (right - left), Y = i => top + i * gap;
+  ctx.save(); ctx.globalAlpha = fade; ctx.lineCap = 'butt';
+  ctx.beginPath(); ctx.roundRect(x0, y0, pw, ph, 12); ctx.fillStyle = 'rgba(20,22,26,.82)'; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(255,255,255,.14)'; ctx.stroke();
+  ctx.font = '600 13px "Segoe UI", system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillStyle = '#f1f3f6';
+  ctx.fillText(`${plan.name} · close-up of frets 1–5`, x0 + 12, y0 + 10);
+  ctx.fillStyle = 'rgba(255,255,255,.07)'; ctx.fillRect(left, top - gap * .55, right - left, gap * 6.1);
+  ctx.font = '11px "Segoe UI", system-ui, sans-serif'; ctx.textAlign = 'center';
+  for (let k = 0; k <= 5; k++) {
+    const x = X(fretU(k));
+    ctx.beginPath(); ctx.moveTo(x, top - gap * .55); ctx.lineTo(x, bot + gap * .55);
+    ctx.lineWidth = k ? 2 : 5; ctx.strokeStyle = k ? 'rgba(255,255,255,.5)' : '#f3ecd9'; ctx.stroke();
+    if (k) { ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.fillText(k, X((fretU(k - 1) + fretU(k)) / 2), bot + gap * .55 + 4); }
+  }
+  const shape = CHORDS[plan.name];
+  ctx.textBaseline = 'middle';
+  strings.forEach((s, i) => {
+    ctx.globalAlpha = fade * (s.muted ? .3 : 1);
+    ctx.beginPath(); ctx.moveTo(X(0), Y(i)); ctx.lineTo(X(uMax), Y(i)); ctx.lineWidth = lerp(3.4, 1.4, i / 5); ctx.strokeStyle = s.color; ctx.stroke();
+    ctx.globalAlpha = fade;
+    if (shape[i] <= 0) { ctx.fillStyle = shape[i] < 0 ? '#ff8f8f' : '#f1f3f6'; ctx.fillText(shape[i] < 0 ? '✕' : '○', X(0) + (S.lefty ? 13 : -13), Y(i)); }
+  });
+  const r = gap * .44;
+  for (const f of plan.fingers) {
+    const u = lerp(fretU(f.fret - 1), fretU(f.fret), f.at), col = f.on ? '#3ddc84' : '#fff';
+    if (f.strs.length > 1) {
+      ctx.beginPath(); ctx.moveTo(X(u), Y(f.strs[0])); ctx.lineTo(X(u), Y(f.strs[f.strs.length - 1])); ctx.lineCap = 'round';
+      ctx.lineWidth = r * 1.5; ctx.strokeStyle = col; ctx.stroke(); ctx.lineCap = 'butt';
+    }
+    tipDot({ x:X(u), y:Y(f.strs[0]) }, r, col, f.finger, f.on);
+  }
+  if (hand) for (let k = 0; k < 4; k++) {                             // the tracked fingertips, mapped onto the close-up
+    const p = hand.pts[FRET_TIPS[k]], rx = p.x - g.nx, ry = p.y - g.ny;
+    const u = (rx * g.dx + ry * g.dy) / L, v = (rx * g.px + ry * g.py) / L, i = 2.5 + v / (SP * lerp(.72, 1, clamp(u, 0, 1)));
+    const f = plan.fingers.find(o => o.finger === k + 1), x = X(clamp(u, -.012, uMax)), y = Y(clamp(i, -.9, 5.9));
+    ctx.beginPath(); ctx.arc(x, y, r * .82, 0, TAU);
+    ctx.lineWidth = 4.5; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.stroke();
+    ctx.lineWidth = 2.4; ctx.strokeStyle = f && f.on ? '#3ddc84' : '#ffd166'; ctx.stroke();
+    ctx.font = `700 ${Math.round(r * 1.05)}px "Segoe UI", system-ui, sans-serif`; ctx.textAlign = 'center';
+    ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.lineWidth = 3; ctx.strokeText(k + 1, x, y - r * 1.55);
+    ctx.fillStyle = '#ffd166'; ctx.fillText(k + 1, x, y - r * 1.55);
+  }
+  ctx.font = '11px "Segoe UI", system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = 'rgba(255,255,255,.7)';
+  ctx.fillText(hand ? 'filled dots: where to press · rings: your fingertips' : 'bring your chord hand to the neck', x0 + 12, y0 + ph - 9);
+  ctx.restore();
 }
 
 function harpFrame() {
@@ -999,7 +1174,10 @@ function render(now) {
   if (guitar) drawChordShape(fade);
   if (S.handsFront) cutHands(now);
   drawTips(now);
+  const real = guitar && realFretting();
+  if (real) drawFretTargets(now, fade);
   if (guitar) drawChordLabels(now, fade); else drawHarpLabels(fade);
+  if (real) drawFretInset(now, fade);
   if (now - mouse.seen < 1.5 && !drag) {
     ctx.beginPath(); ctx.arc(mouse.x, mouse.y, 4.5, 0, TAU);
     ctx.globalAlpha = 1 - (now - mouse.seen) / 1.5;
@@ -1078,6 +1256,12 @@ async function begin(useCam) {
 
 function fill(sel, keys, cur) { sel.innerHTML = keys.map(k => `<option${k === cur ? ' selected' : ''}>${k}</option>`).join(''); }
 fill($('#chordset'), Object.keys(CHORD_SETS), S.chordSet);
+function chordBar() {                                                 // the chord names as buttons, for the mouse
+  $('#chordbar').innerHTML = CHORD_SETS[S.chordSet].map((n, k) => `<button data-k="${k}"${k === S.chord ? ' class="on"' : ''}>${n}</button>`).join('');
+}
+$('#chordbar').onclick = e => { if (e.target.dataset.k) setChord(+e.target.dataset.k); };
+chordBar();
+document.body.classList.toggle('fret-shape', S.fret === 'shape');
 fill($('#scale'), Object.keys(SCALES), S.scale);
 
 const mirrored = ({ p, q }) => ({ p:{ x:1 - q.x, y:q.y }, q:{ x:1 - p.x, y:p.y } });   // flip the guitar left-to-right
@@ -1088,7 +1272,9 @@ $('#modes').onclick = e => {
   S.mode = m; for (const b of $('#modes').children) b.classList.toggle('on', b.dataset.mode === m);
   buildStrings();
 };
-$('#chordset').onchange = e => { S.chordSet = e.target.value; applyTuning(); };
+$('#chordset').onchange = e => { S.chordSet = e.target.value; chordBar(); retune(); };
+$('#fretmode').onchange = e => { S.fret = e.target.value; document.body.classList.toggle('fret-shape', S.fret === 'shape'); geo.capo = -1; retune(); setHint(); mouseStatus(); };
+$('#advance').onchange = e => { S.advance = e.target.checked; chordSub(); };
 $('#scale').onchange = e => { S.scale = e.target.value; applyTuning(); };
 $('#pluck').onchange = e => { S.pluck[S.mode] = e.target.value; syncPluckUI(); setHint(); for (const h of hands) { h.sides.clear(); h.fs = newFs(); h.picking = false; } };
 $('#thumb').onchange = e => { S.thumb = e.target.value; };
@@ -1162,7 +1348,7 @@ canvas.addEventListener('pointermove', e => {
 const endDrag = () => {
   if (!drag) return;
   const { hit, moved } = drag; drag = null; canvas.style.cursor = ''; mouse.seen = -9; mouse.sides.clear();
-  if (!moved && S.mode === 'guitar' && hit.t >= Z0 && hit.t <= Z1 && Math.abs(hit.d) < .11)   // a plain click on the neck picks a chord
+  if (!moved && S.mode === 'guitar' && S.fret !== 'shape' && hit.t >= Z0 && hit.t <= Z1 && Math.abs(hit.d) < .11)   // a plain click on the neck picks a chord
     setChord(Math.floor((hit.t - Z0) / (Z1 - Z0) * CHORD_SETS[S.chordSet].length));
 };
 canvas.addEventListener('pointerup', endDrag);
@@ -1170,8 +1356,8 @@ canvas.addEventListener('pointercancel', endDrag);
 canvas.addEventListener('wheel', e => { e.preventDefault(); scaleInstrument(Math.exp(-e.deltaY * 0.0012)); }, { passive:false });
 
 addEventListener('keydown', e => {
-  if (e.target.matches('select, input')) return;
   const k = e.key.toLowerCase();
+  if (e.target.matches('select') || (e.target.matches('input') && (k === ' ' || k.startsWith('arrow')))) return;   // leave the controls their own keys
   if (k >= '1' && k <= '6' && S.mode === 'guitar') setChord(+k - 1);
   else if (k === 'm') $(`#modes [data-mode=${S.mode === 'guitar' ? 'harp' : 'guitar'}]`).click();
   else if (k === 'h') document.body.classList.toggle('nohud');
@@ -1190,6 +1376,8 @@ window.app = {
       mode:S.mode, chord:CHORD_SETS[S.chordSet][S.chord], plucks:pluckCount, hands:hands.length, place, W, H,
       pluck:S.pluck[S.mode], follow:S.follow, bodyOn:body.on, tilt:body.tilt, poser:!!poser, sound:S.sound,
       samples:Object.fromEntries(Object.entries(samples).map(([k, b]) => [k, `${b.state}:${b.notes.size}`])),
+      fret:S.fret, real:realFretting(), fretHand:!!fretHand, sub:subText, midis:strings.map(s => s.midi),
+      plan:{ name:plan.name, complete:plan.complete, plucks:plan.plucks, done:plan.done, fingers:plan.fingers.map(f => ({ finger:f.finger, fret:f.fret, strs:f.strs, on:f.on, ...fretTarget(f) })) },
       log:pluckLog.slice(), thumb:thumbTarget, picking:hands.filter(h => h.picking).length,
       fs:hands.map(h => h.fs.map(f => +f.drop.toFixed(3))), raw:hands.map(h => h.fs.map(f => +f.raw.toFixed(4))), world:hands.filter(h => h.world).length,
       ringing:strings.filter(s => s.voice).length, voices:strings.map(s => s.voice ? s.voice.kind[1] : '-').join(''),
