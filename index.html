@@ -1,0 +1,839 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aether Strings</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23140a04' stroke='%23ff9a3c' stroke-width='3'/%3E%3Cpath d='M10 7v18M16 4v24M22 7v18' stroke='%23ffd08a' stroke-width='1.6'/%3E%3C/svg%3E">
+<style>
+  :root { --gold:#ffc46b; --ember:#ff8a2a; --dim:.55; }
+  * { box-sizing:border-box; }
+  html, body {
+    margin:0; height:100%; overflow:hidden; color:#f7e6cb;
+    font:14px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif;
+    background:radial-gradient(120% 90% at 50% 40%, #1b0f07 0%, #080403 70%);
+  }
+  #cam {
+    position:fixed; inset:0; width:100%; height:100%; object-fit:cover;
+    transform:scaleX(-1); filter:brightness(var(--dim)) saturate(.8) contrast(1.05);
+  }
+  #fx { position:fixed; inset:0; width:100%; height:100%; mix-blend-mode:screen; touch-action:none; cursor:crosshair; }
+
+  #hud { position:fixed; inset:0; pointer-events:none; transition:opacity .3s; }
+  body.nohud #hud { opacity:0; }
+  .glass {
+    position:absolute; pointer-events:auto; padding:10px 14px; border-radius:12px;
+    background:rgba(14,8,4,.62); border:1px solid rgba(255,180,90,.22);
+    backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px);
+  }
+  h1 {
+    margin:0; font:600 19px/1.1 "Palatino Linotype", Palatino, Georgia, serif;
+    letter-spacing:.2em; text-transform:uppercase; color:var(--gold);
+    text-shadow:0 0 14px rgba(255,140,40,.6);
+  }
+  #brand { top:12px; left:12px; }
+  #status { margin-top:4px; font-size:12px; opacity:.75; }
+  #modes { top:12px; left:50%; transform:translateX(-50%); padding:4px; display:flex; gap:4px; }
+  button, select { font:inherit; color:inherit; }
+  #modes button {
+    border:0; background:transparent; padding:6px 18px; border-radius:9px; cursor:pointer;
+    letter-spacing:.08em; opacity:.65;
+  }
+  #modes button.on { background:rgba(255,160,60,.22); color:var(--gold); opacity:1; }
+  #panel { top:12px; right:12px; width:216px; display:grid; gap:7px; font-size:12.5px; }
+  #panel label { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  #panel label.chk { justify-content:flex-start; cursor:pointer; }
+  #panel select, #panel button {
+    background:rgba(255,170,80,.1); border:1px solid rgba(255,180,90,.28); border-radius:7px; padding:3px 6px;
+  }
+  #panel select option { background:#1a0f08; }
+  #panel button { cursor:pointer; padding:5px 6px; }
+  #panel button:hover, #modes button:hover { opacity:1; background:rgba(255,160,60,.2); }
+  #panel input[type=range] { width:108px; accent-color:var(--ember); }
+  #panel input[type=checkbox] { accent-color:var(--ember); }
+  .row { display:flex; gap:6px; } .row button { flex:1; }
+  #chord {
+    position:absolute; top:62px; left:50%; transform:translateX(-50%);
+    font:600 64px/1 "Palatino Linotype", Palatino, Georgia, serif; color:#ffe2b0;
+    text-shadow:0 0 22px rgba(255,140,40,.85), 0 0 60px rgba(255,110,20,.5);
+  }
+  #chord.pop { animation:pop .35s ease-out; }
+  @keyframes pop { from { transform:translateX(-50%) scale(1.5); opacity:.3; } to { transform:translateX(-50%) scale(1); opacity:1; } }
+  #hint {
+    position:absolute; bottom:14px; left:50%; transform:translateX(-50%); width:max-content; max-width:94vw;
+    padding:6px 14px; border-radius:99px; font-size:12.5px; text-align:center;
+    background:rgba(14,8,4,.55); border:1px solid rgba(255,180,90,.16); opacity:.85;
+  }
+  body.mode-guitar .h-only, body.mode-harp .g-only { display:none !important; }
+
+  #start {
+    position:fixed; inset:0; display:grid; place-items:center; padding:20px;
+    background:rgba(6,3,2,.82); transition:opacity .5s; z-index:5;
+  }
+  #start.hide { opacity:0; pointer-events:none; }
+  .card { max-width:520px; padding:30px 34px; border-radius:18px; background:rgba(22,12,6,.9);
+    border:1px solid rgba(255,180,90,.3); box-shadow:0 0 80px rgba(255,120,20,.18); }
+  .card h1 { font-size:30px; margin-bottom:10px; }
+  .card ul { padding-left:18px; margin:14px 0 20px; display:grid; gap:7px; }
+  .card b { color:var(--gold); font-weight:600; }
+  .card button { border-radius:10px; padding:11px 20px; cursor:pointer; font-size:15px; margin-right:8px; }
+  #go { border:0; background:linear-gradient(180deg,#ffb04d,#f47a14); color:#221004; font-weight:600;
+    box-shadow:0 0 24px rgba(255,130,30,.5); }
+  #go:disabled { filter:grayscale(.6); opacity:.7; cursor:progress; }
+  #nocam { background:transparent; border:1px solid rgba(255,180,90,.35); }
+  .fine { font-size:12px; opacity:.6; margin:16px 0 0; }
+  #err { color:#ffb199; font-size:13px; margin:12px 0 0; min-height:1em; }
+  @media (max-width:760px) { #panel { top:auto; bottom:54px; } #chord { font-size:46px; } }
+</style>
+</head>
+<body class="mode-guitar">
+<video id="cam" playsinline muted></video>
+<canvas id="fx"></canvas>
+
+<div id="hud">
+  <header class="glass" id="brand">
+    <h1>Aether Strings</h1>
+    <div id="status">Waiting to start</div>
+  </header>
+  <nav class="glass" id="modes">
+    <button data-mode="guitar" class="on">Guitar</button>
+    <button data-mode="harp">Harp</button>
+  </nav>
+  <section class="glass" id="panel">
+    <label class="g-only">Chords <select id="chordset"></select></label>
+    <label class="h-only">Scale <select id="scale"></select></label>
+    <label>Pluck with
+      <select id="fingers"><option value="all">All fingers</option><option value="index">Index finger</option></select>
+    </label>
+    <label class="chk g-only"><input type="checkbox" id="lefty"> Left-handed</label>
+    <label class="chk"><input type="checkbox" id="fist" checked> Closed fist passes through</label>
+    <label>Volume <input type="range" id="vol" min="0" max="1" step="0.01" value="0.8"></label>
+    <label>Brightness <input type="range" id="dim" min="0.1" max="1" step="0.01" value="0.55"></label>
+    <div class="row"><button id="reset">Reset position</button><button id="full">Fullscreen</button></div>
+  </section>
+  <div id="chord" class="g-only">G</div>
+  <footer id="hint"></footer>
+</div>
+
+<div id="start">
+  <div class="card">
+    <h1>Aether Strings</h1>
+    <p>Strings of light, drawn in the air over your webcam. Raise your hands and play them.</p>
+    <ul>
+      <li><b>Pluck or strum</b> &mdash; sweep a fingertip across a string.</li>
+      <li><b>Guitar chords</b> &mdash; rest your other hand on the neck; where it sits picks the chord.</li>
+      <li><b>Summon</b> &mdash; pinch thumb and index on both hands, pull them apart, then let go. The instrument forms between your hands.</li>
+      <li><b>Closed fist</b> &mdash; passes through the strings without a sound.</li>
+    </ul>
+    <button id="go">Start camera</button>
+    <button id="nocam">Try with the mouse</button>
+    <p id="err"></p>
+    <p class="fine">Hand tracking runs inside this browser tab. Your video is never uploaded.</p>
+  </div>
+</div>
+
+<script type="module">
+const $ = s => document.querySelector(s);
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const T = () => performance.now() / 1000;
+
+const video = $('#cam'), canvas = $('#fx'), ctx = canvas.getContext('2d');
+const statusEl = $('#status'), chordEl = $('#chord'), hintEl = $('#hint');
+let W = 0, H = 0, DPR = 1;
+
+/* ------------------------------------------------------------------ music */
+const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
+const NOTE = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
+const OPEN = [40, 45, 50, 55, 59, 64];               // E2 A2 D3 G3 B3 E4
+const CHORDS = {                                      // fret per string, low E first; -1 = not played
+  G:[3,2,0,0,0,3],  C:[-1,3,2,0,1,0], D:[-1,-1,0,2,3,2], A:[-1,0,2,2,2,0], E:[0,2,2,1,0,0],
+  F:[1,3,3,2,1,1],  Em:[0,2,2,0,0,0], Am:[-1,0,2,2,1,0], Dm:[-1,-1,0,2,3,1], Bm:[-1,2,4,4,3,2],
+  'F♯m':[2,4,4,2,2,2], E7:[0,2,0,1,0,0], A7:[-1,0,2,0,2,0], B7:[-1,2,1,2,0,2],
+};
+const CHORD_SETS = {
+  'Key of G':   ['G', 'C', 'D', 'Em', 'Am', 'Bm'],
+  'Key of C':   ['C', 'F', 'G', 'Am', 'Dm', 'Em'],
+  'Key of D':   ['D', 'G', 'A', 'Bm', 'Em', 'F♯m'],
+  'Key of A':   ['A', 'D', 'E', 'F♯m', 'Bm', 'E7'],
+  'Blues in E': ['E', 'E7', 'A', 'A7', 'B7', 'Em'],
+};
+const SCALES = {
+  Pentatonic:[0,2,4,7,9], Major:[0,2,4,5,7,9,11], Minor:[0,2,3,5,7,8,10], Blues:[0,3,5,6,7,10], Hirajoshi:[0,2,3,7,8],
+};
+const HARP_N = 14, HARP_ROOT = 48;                    // 14 strings from C3
+
+/* ------------------------------------------------------------------ state */
+const S = { mode:'guitar', lefty:false, chordSet:'Key of G', chord:0, scale:'Pentatonic', fingers:'all', fistPass:true, volume:.8 };
+const DEFAULT_PLACE = () => ({
+  guitar: { p:{ x:.09, y:.50 }, q:{ x:.72, y:.67 } },   // p = left point, q = right point (nut & bridge)
+  harp:   { p:{ x:.14, y:.16 }, q:{ x:.86, y:.88 } },   // p = top-left, q = bottom-right
+});
+let place = DEFAULT_PLACE();
+let strings = [], geo = null, appearT0 = 0, pluckCount = 0;
+
+// guitar proportions, in units of the nut-to-bridge length
+const SP = 0.022, HWN = 3.4 * SP * 0.72, HWB = 3.4 * SP, NECK_END = 0.66, Z0 = 0.03, Z1 = 0.54, STRUM_FROM = 0.6;
+const HEAD = 0.115, TAIL = 1.21;
+
+function buildStrings() {
+  for (const s of strings) stopVoice(s);
+  strings = [];
+  const n = S.mode === 'guitar' ? 6 : HARP_N;
+  for (let i = 0; i < n; i++) strings.push({
+    i, ax:0, ay:0, bx:0, by:0, ux:1, uy:0, len:1, tMin:0, tMax:1, dead:4, maxAmp:10,
+    midi:60, freq:261, muted:false, root:false, hue:32, w:1.6, pan:0, fv:8,
+    amp:0, t0:-99, c:new Float32Array(6), hits:new Map(), voice:null,
+  });
+  applyTuning(); layout();
+  appearT0 = T();
+  document.body.className = document.body.className.replace(/mode-\w+/, 'mode-' + S.mode);
+  hintEl.textContent = S.mode === 'guitar'
+    ? 'Rest one hand on the neck to choose a chord · strum across the strings over the body · pinch both hands and pull apart to move the guitar'
+    : 'Pluck or sweep the strings with your fingertips · pinch both hands and pull apart to move the harp';
+  mouseStatus();
+}
+
+let mouseOnly = false;
+function mouseStatus() {
+  if (mouseOnly) statusEl.textContent = S.mode === 'guitar'
+    ? 'Mouse mode · sweep across the strings · click the neck or press 1–6 for chords'
+    : 'Mouse mode · sweep across the strings';
+}
+
+function applyTuning() {
+  if (S.mode === 'guitar') {
+    const name = CHORD_SETS[S.chordSet][S.chord], shape = CHORDS[name];
+    strings.forEach((s, i) => {
+      s.muted = shape[i] < 0; s.midi = OPEN[i] + Math.max(0, shape[i]);
+      s.hue = 24 + i * 5; s.w = 2.5 - i * 0.26; s.pan = (i - 2.5) * 0.1;
+    });
+    chordEl.textContent = name;
+  } else {
+    const sc = SCALES[S.scale];
+    strings.forEach((s, i) => {
+      const deg = i % sc.length;
+      s.midi = HARP_ROOT + 12 * Math.floor(i / sc.length) + sc[deg];
+      s.root = deg === 0; s.muted = false;
+      s.hue = s.root ? 195 : 26 + 22 * (i / (HARP_N - 1));
+      s.w = 2.3 - 1.2 * (i / (HARP_N - 1)); s.pan = lerp(-.6, .6, i / (HARP_N - 1));
+    });
+  }
+  for (const s of strings) { s.freq = mtof(s.midi); s.fv = 5 + (s.midi - 40) * 0.22; }
+}
+
+function layout() {
+  if (!strings.length || !W) return;
+  if (S.mode === 'guitar') {
+    const pl = place.guitar, N = S.lefty ? pl.q : pl.p, B = S.lefty ? pl.p : pl.q;
+    const nx = N.x * W, ny = N.y * H, bx = B.x * W, by = B.y * H;
+    const len = Math.hypot(bx - nx, by - ny) || 1, dx = (bx - nx) / len, dy = (by - ny) / len;
+    let px = -dy, py = dx; if (py < 0) { px = -px; py = -py; }      // across-strings axis, pointing down-screen
+    geo = { nx, ny, bx, by, len, dx, dy, px, py, capo:-1 };
+    const spB = len * SP, spN = spB * 0.72;
+    strings.forEach((s, i) => {
+      const o = i - 2.5;                                            // low E on top
+      s.ax = nx + px * o * spN; s.ay = ny + py * o * spN;
+      s.bx = bx + px * o * spB; s.by = by + py * o * spB;
+      s.tMin = STRUM_FROM; s.tMax = 1; s.dead = clamp(spB * .22, 3, 8); s.maxAmp = spB * .55;
+    });
+  } else {
+    const pl = place.harp, x0 = pl.p.x * W, x1 = pl.q.x * W, y0 = pl.p.y * H, y1 = pl.q.y * H, n = strings.length;
+    geo = { x0, x1, y0, y1 };
+    const gap = (x1 - x0) / (n - 1);
+    strings.forEach((s, i) => {
+      const f = i / (n - 1);
+      s.ax = s.bx = lerp(x0, x1, f);
+      s.ay = y0 + (y1 - y0) * 0.5 * Math.pow(f, 1.2);               // shorter strings for higher notes
+      s.by = y1 - (y1 - y0) * 0.07 * f;
+      s.tMin = 0; s.tMax = 1; s.dead = clamp(gap * .2, 3, 8); s.maxAmp = Math.min(gap * .33, 20);
+    });
+  }
+  for (const s of strings) {
+    const ex = s.bx - s.ax, ey = s.by - s.ay;
+    s.len = Math.hypot(ex, ey) || 1; s.ux = ex / s.len; s.uy = ey / s.len;
+  }
+  for (const h of hands) h.sides.clear();
+  mouse.sides.clear();
+}
+
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+  W = innerWidth; H = innerHeight;
+  canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+  layout();
+}
+
+function setChord(k) {
+  const names = CHORD_SETS[S.chordSet];
+  k = clamp(k, 0, names.length - 1);
+  if (k === S.chord) return;
+  S.chord = k; applyTuning();
+  chordEl.classList.remove('pop'); void chordEl.offsetWidth; chordEl.classList.add('pop');
+}
+
+/* ------------------------------------------------------------------ audio */
+let actx = null, bus = null, master = null;
+
+function initAudio() {
+  if (actx) return;
+  actx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint:'interactive' });
+  bus = actx.createGain(); bus.gain.value = 0.42;
+  const b1 = actx.createBiquadFilter(); b1.type = 'peaking'; b1.frequency.value = 110; b1.Q.value = 1.1; b1.gain.value = 4;
+  const b2 = actx.createBiquadFilter(); b2.type = 'peaking'; b2.frequency.value = 230; b2.Q.value = 1.4; b2.gain.value = 3;
+  const hs = actx.createBiquadFilter(); hs.type = 'highshelf'; hs.frequency.value = 5200; hs.gain.value = -4;
+  const rev = actx.createConvolver(); rev.buffer = impulse(2.6, 2.4);
+  const wet = actx.createGain(); wet.gain.value = 0.26;
+  const comp = actx.createDynamicsCompressor();
+  comp.threshold.value = -16; comp.ratio.value = 4; comp.attack.value = 0.004; comp.release.value = 0.25;
+  master = actx.createGain(); master.gain.value = S.volume;
+  bus.connect(b1).connect(b2).connect(hs);
+  hs.connect(comp); hs.connect(rev).connect(wet).connect(comp);
+  comp.connect(master).connect(actx.destination);
+}
+
+function impulse(seconds, power) {
+  const sr = actx.sampleRate, n = Math.floor(sr * seconds), buf = actx.createBuffer(2, n, sr);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, power);
+  }
+  return buf;
+}
+
+// Karplus-Strong plucked string: a noise burst circulating in a tuned, slightly lossy delay line.
+function synth(freq, vel) {
+  const sr = actx.sampleRate;
+  const dur = clamp(1.4 + 260 / freq, 1.8, 4.6);
+  const n = Math.floor(sr * dur), out = new Float32Array(n);
+  const blend = clamp(0.5 - (freq - 150) / 1600, 0.18, 0.5);        // less damping for high notes
+  const period = sr / freq;
+  const L = Math.max(2, Math.floor(period - blend - 0.1));
+  const frac = period - blend - L, C = (1 - frac) / (1 + frac);     // all-pass for fine tuning
+  const dl = new Float32Array(L), ex = new Float32Array(L);
+  const bright = 0.18 + 0.75 * vel;
+  let lp = 0, mean = 0;
+  for (let i = 0; i < L; i++) { lp += bright * ((Math.random() * 2 - 1) - lp); ex[i] = lp; mean += lp; }
+  mean /= L;
+  const pick = Math.max(1, Math.round(L * 0.17));
+  let peak = 1e-6;
+  for (let i = 0; i < L; i++) {                                     // pick-position comb
+    const v = (ex[i] - mean) - 0.7 * (ex[(i - pick + L) % L] - mean);
+    dl[i] = v; if (Math.abs(v) > peak) peak = Math.abs(v);
+  }
+  const gain = (0.3 + 0.7 * vel) / peak;
+  for (let i = 0; i < L; i++) dl[i] *= gain;
+  const g = Math.pow(10, -3 / (freq * dur * 0.9));
+  let idx = 0, x1 = 0, apx = 0, apy = 0;
+  for (let i = 0; i < n; i++) {
+    const x = dl[idx];
+    const f = g * ((1 - blend) * x + blend * x1); x1 = x;
+    const y = C * f + apx - C * apy; apx = f; apy = y;
+    dl[idx] = y; out[i] = x;
+    if (++idx >= L) idx = 0;
+  }
+  const fade = Math.floor(sr * 0.25);
+  for (let i = 0; i < fade; i++) out[n - 1 - i] *= i / fade;
+  return out;
+}
+
+function stopVoice(s, when) {
+  const v = s.voice; if (!v || !actx) return;
+  const t = when ?? actx.currentTime;
+  v.g.gain.setTargetAtTime(0, t, 0.014);
+  try { v.src.stop(t + 0.2); } catch {}
+  s.voice = null;
+}
+
+function playString(s, vel, delay) {
+  if (!actx) return;
+  const data = synth(s.freq, vel);
+  const buf = actx.createBuffer(1, data.length, actx.sampleRate);
+  buf.copyToChannel(data, 0);
+  const when = actx.currentTime + delay;
+  stopVoice(s, when);
+  const src = actx.createBufferSource(); src.buffer = buf;
+  const g = actx.createGain();
+  const pan = actx.createStereoPanner(); pan.pan.value = s.pan;
+  src.connect(g).connect(pan).connect(bus);
+  src.start(when);
+  s.voice = { src, g };
+}
+
+/* ------------------------------------------------------------------ plucking */
+const sparks = [], rings = [];
+
+function pluck(s, vel, t, dir, delay, mx, my) {
+  const now = T(), tc = clamp(t, 0, 1);
+  const x = s.ax + (s.bx - s.ax) * tc, y = s.ay + (s.by - s.ay) * tc;
+  const p = clamp(t, .1, .9);
+  for (let h = 1; h <= 5; h++) s.c[h] = dir * 2 / (h * h * Math.PI * Math.PI * p * (1 - p)) * Math.sin(h * Math.PI * p);
+  s.t0 = now;
+  if (s.muted) { s.amp = s.maxAmp * .2; return; }
+  s.amp = s.maxAmp * (0.35 + 0.65 * vel);
+  playString(s, vel, delay);
+  pluckCount++;
+  const m = Math.hypot(mx, my) || 1, n = 5 + Math.round(vel * 9);
+  for (let k = 0; k < n; k++) {
+    const sp = 60 + Math.random() * 260 * vel, an = Math.atan2(my / m, mx / m) + (Math.random() - .5) * 1.9;
+    sparks.push({ x, y, vx:Math.cos(an) * sp, vy:Math.sin(an) * sp, life:0, max:.35 + Math.random() * .6, hue:s.hue + Math.random() * 14, size:1 + Math.random() * 1.6 });
+  }
+  rings.push({ x, y, life:0, max:.5, hue:s.hue, r:10 + 22 * vel });
+  if (sparks.length > 700) sparks.splice(0, sparks.length - 700);
+}
+
+// A fingertip plucks a string when it moves from one side of it to the other.
+// `sides` remembers which side each tip was last clearly on (a small dead zone stops jitter re-triggering).
+function pluckScan(h, tips, now) {
+  for (const tip of tips) {
+    const p = h.pts[tip]; if (!p) continue;
+    const q = h.prev && h.prev[tip];
+    for (const s of strings) {
+      const rx = p.x - s.ax, ry = p.y - s.ay;
+      const d = ry * s.ux - rx * s.uy;
+      if (d > -s.dead && d < s.dead) continue;
+      const key = tip * 64 + s.i, side = h.sides.get(key) || 0, ns = d > 0 ? 1 : -1;
+      if (ns === side) continue;
+      h.sides.set(key, ns);
+      if (!side || summon.active || (h.fist && S.fistPass)) continue;
+      const t = (rx * s.ux + ry * s.uy) / s.len;
+      if (t < s.tMin || t > s.tMax) continue;
+      const last = s.hits.get(h.id);                                // one hand, one direction → one pluck
+      if (last && last.dir === ns && now - last.t < 0.28) continue;
+      if (s.hits.size > 12) s.hits.clear();
+      s.hits.set(h.id, { dir:ns, t:now });
+      const d0 = q ? (q.y - s.ay) * s.ux - (q.x - s.ax) * s.uy : -ns * s.dead;
+      const speed = Math.abs(d - d0) / h.dt;
+      const vel = clamp(0.2 + speed / H * 0.5, 0.2, 1);
+      const frac = d0 * d < 0 ? Math.abs(d0) / (Math.abs(d0) + Math.abs(d)) : 0;
+      pluck(s, vel, t, ns, frac * Math.min(h.dt, 0.045), q ? p.x - q.x : 0, q ? p.y - q.y : ns);
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ hands */
+const TIPS = [4, 8, 12, 16, 20];
+const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+const hands = [];
+let handSeq = 0, lastIngest = 0;
+const mouse = { id:-1, pts:[], prev:null, sides:new Map(), fist:false, dt:.016, seen:-9, x:0, y:0 };
+const summon = { hold:0, active:false, a:null, b:null };
+
+const d2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const d3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+
+function ingest(res, now) {
+  const lms = res.landmarks || [], wls = res.worldLandmarks || [];
+  const vw = video.videoWidth || W, vh = video.videoHeight || H;
+  const sc = Math.max(W / vw, H / vh), dw = vw * sc, dh = vh * sc, ox = (W - dw) / 2, oy = (H - dh) / 2;
+  const free = new Set(hands);
+  lms.forEach((lm, k) => {
+    const raw = lm.map(p => ({ x:ox + (1 - p.x) * dw, y:oy + p.y * dh }));     // mirrored, to match the video
+    const palm = { x:0, y:0 };
+    for (const j of [0, 5, 9, 13, 17]) { palm.x += raw[j].x / 5; palm.y += raw[j].y / 5; }
+    let h = null, bd = Math.max(W, H) * .25;
+    for (const c of free) { const dd = d2(c.palm, palm); if (dd < bd) { bd = dd; h = c; } }
+    if (h) free.delete(h);
+    else { h = { id:++handSeq, pts:null, prev:null, palm, sides:new Map(), fist:false, pinch:false, seen:-9, born:now, spin:handSeq % 2 ? 1 : -1, size:60, dt:.033, pinchPt:palm }; hands.push(h); }
+    if (!h.pts || now - h.seen > 0.12) { h.pts = raw; h.prev = null; h.sides.clear(); h.palm = palm; }
+    else {
+      h.prev = h.pts;
+      h.pts = raw.map((p, j) => ({ x:lerp(h.prev[j].x, p.x, .7), y:lerp(h.prev[j].y, p.y, .7) }));
+      h.palm = { x:lerp(h.palm.x, palm.x, .7), y:lerp(h.palm.y, palm.y, .7) };
+    }
+    h.dt = clamp(now - h.seen, .008, .1); h.seen = now;
+    h.size = d2(h.pts[0], h.pts[9]);
+    const w = wls[k];
+    const pd = w ? d3(w[4], w[8]) : d2(h.pts[4], h.pts[8]) / h.size * 0.09;   // metres (approx. without world data)
+    h.pinch = h.pinch ? pd < 0.055 : pd < 0.03;
+    let curled = 0;
+    for (const [tip, mcp] of [[8, 5], [12, 9], [16, 13], [20, 17]]) {
+      const a = w ? d3(w[tip], w[0]) : d2(h.pts[tip], h.pts[0]), b = w ? d3(w[mcp], w[0]) : d2(h.pts[mcp], h.pts[0]);
+      if (a < b * 1.05) curled++;
+    }
+    h.fist = curled === 4 && !h.pinch;
+    h.pinchPt = { x:(h.pts[4].x + h.pts[8].x) / 2, y:(h.pts[4].y + h.pts[8].y) / 2 };
+  });
+  for (const h of free) if (now - h.seen > 0.22) hands.splice(hands.indexOf(h), 1);
+  const dt = clamp(now - lastIngest, .008, .1); lastIngest = now;
+  const live = hands.filter(h => h.seen === now);
+  updateSummon(live, dt);
+  if (S.mode === 'guitar') updateChordHand(live);
+  const tips = S.fingers === 'index' ? [8] : TIPS;
+  for (const h of live) pluckScan(h, tips, now);
+}
+
+// Pinch with both hands and stretch: the instrument is re-drawn between the two pinch points.
+function updateSummon(live, dt) {
+  const ph = live.filter(h => h.pinch);
+  if (ph.length >= 2) {
+    let a = ph[0].pinchPt, b = ph[1].pinchPt; if (a.x > b.x) [a, b] = [b, a];
+    const sep = d2(a, b);
+    summon.a = a; summon.b = b;
+    if (!summon.active) { summon.hold += dt; if (summon.hold > 0.35 && sep > W * .14) summon.active = true; }
+    if (summon.active && sep > W * .1) placeBetween(a, b);
+  } else {
+    if (summon.active) {
+      summon.active = false; appearT0 = T() - 0.25;
+      for (const s of strings) for (let k = 0; k < 4; k++) {
+        const u = Math.random(), an = Math.random() * TAU, sp = 40 + Math.random() * 120;
+        sparks.push({ x:lerp(s.ax, s.bx, u), y:lerp(s.ay, s.by, u), vx:Math.cos(an) * sp, vy:Math.sin(an) * sp, life:0, max:.5 + Math.random() * .6, hue:s.hue, size:1.4 });
+      }
+    }
+    summon.hold = 0; summon.a = summon.b = null;
+  }
+}
+
+function placeBetween(a, b) {
+  if (S.mode === 'guitar') {
+    const head = S.lefty ? b : a, tail = S.lefty ? a : b, span = HEAD + TAIL;
+    const at = f => ({ x:lerp(head.x, tail.x, f) / W, y:lerp(head.y, tail.y, f) / H });
+    const nut = at(HEAD / span), bridge = at((HEAD + 1) / span);
+    place.guitar = S.lefty ? { p:bridge, q:nut } : { p:nut, q:bridge };
+  } else {
+    const w = b.x - a.x, cy = (a.y + b.y) / 2, hh = Math.max(Math.abs(b.y - a.y), w * .62) / 2;
+    place.harp = { p:{ x:a.x / W, y:(cy - hh) / H }, q:{ x:b.x / W, y:(cy + hh) / H } };
+  }
+  layout();
+}
+
+// Whichever hand rests on the neck selects the chord by where its palm sits.
+function updateChordHand(live) {
+  const g = geo; g.capo = -1;
+  if (summon.active) return;
+  for (const h of live) {
+    const rx = h.palm.x - g.nx, ry = h.palm.y - g.ny;
+    const t = (rx * g.dx + ry * g.dy) / g.len, d = (rx * g.px + ry * g.py) / g.len;
+    if (t < -0.04 || t > Z1 + 0.03 || Math.abs(d) > 0.17) continue;
+    g.capo = clamp(t, Z0, Z1);
+    const n = CHORD_SETS[S.chordSet].length, z = (g.capo - Z0) / (Z1 - Z0) * n;
+    if (Math.abs(z - (S.chord + .5)) > .62) setChord(Math.floor(z));  // a little stickiness at the borders
+    return;
+  }
+}
+
+/* ------------------------------------------------------------------ drawing */
+function glow(hue, alpha, w, light = 60) {                            // strokes the current path as a soft beam
+  ctx.lineWidth = w * 6;   ctx.strokeStyle = `hsla(${hue},100%,${light}%,${alpha * .1})`;  ctx.stroke();
+  ctx.lineWidth = w * 2.6; ctx.strokeStyle = `hsla(${hue},100%,${light}%,${alpha * .3})`;  ctx.stroke();
+  ctx.lineWidth = w;       ctx.strokeStyle = `hsla(${hue},100%,${Math.min(96, light + 14)}%,${alpha})`; ctx.stroke();
+}
+
+const TF = new Float32Array(6);
+function drawString(s, now, fade) {
+  const tau = now - s.t0, A = s.amp * Math.exp(-tau / 0.75), nx = -s.uy, ny = s.ux;
+  const heat = clamp(A / (s.maxAmp * .7), 0, 1);
+  ctx.beginPath();
+  if (A < 0.2) { ctx.moveTo(s.ax, s.ay); ctx.lineTo(s.bx, s.by); }
+  else {
+    for (let h = 1; h <= 5; h++) TF[h] = s.c[h] * Math.cos(TAU * h * s.fv * tau) * Math.exp(-tau * (h - 1) * 1.6);
+    for (let k = 0; k <= 40; k++) {
+      const u = k / 40; let d = 0;
+      for (let h = 1; h <= 5; h++) d += TF[h] * Math.sin(Math.PI * h * u);
+      d *= A;
+      const x = lerp(s.ax, s.bx, u) + nx * d, y = lerp(s.ay, s.by, u) + ny * d;
+      k ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    }
+  }
+  if (s.muted) ctx.setLineDash([3, 8]);
+  glow(s.hue, (s.muted ? .3 : .92) * fade, s.w * (1 + heat * .5), 56 + heat * 26);
+  ctx.setLineDash([]);
+  if (A > 1.2) {                                                      // motion-blur lens around a ringing string
+    ctx.beginPath();
+    for (let k = 0; k <= 20; k++) { const u = k / 20, e = A * Math.sin(Math.PI * u); ctx.lineTo(lerp(s.ax, s.bx, u) + nx * e, lerp(s.ay, s.by, u) + ny * e); }
+    for (let k = 20; k >= 0; k--) { const u = k / 20, e = -A * Math.sin(Math.PI * u); ctx.lineTo(lerp(s.ax, s.bx, u) + nx * e, lerp(s.ay, s.by, u) + ny * e); }
+    ctx.fillStyle = `hsla(${s.hue},100%,60%,${(0.05 + 0.08 * heat) * fade})`; ctx.fill();
+  }
+  if (!s.muted) {                                                     // a mote of light drifting along each string
+    const u = (now * 0.16 + s.i * 0.173) % 1, x = lerp(s.ax, s.bx, u), y = lerp(s.ay, s.by, u);
+    ctx.beginPath(); ctx.arc(x, y, s.w * 1.6, 0, TAU);
+    ctx.fillStyle = `hsla(${s.hue},100%,85%,${.55 * fade * Math.sin(Math.PI * u)})`; ctx.fill();
+  }
+}
+
+function bodyPath() {
+  ctx.moveTo(0.555, -0.064);
+  ctx.bezierCurveTo(0.57, -0.17, 0.74, -0.19, 0.82, -0.135);
+  ctx.bezierCurveTo(0.87, -0.10, 0.90, -0.205, 1.02, -0.205);
+  ctx.bezierCurveTo(1.14, -0.205, TAIL, -0.10, TAIL, 0);
+  ctx.bezierCurveTo(TAIL, 0.10, 1.14, 0.205, 1.02, 0.205);
+  ctx.bezierCurveTo(0.90, 0.205, 0.87, 0.10, 0.82, 0.135);
+  ctx.bezierCurveTo(0.74, 0.19, 0.57, 0.17, 0.555, 0.064);
+}
+
+function drawGuitar(now, fade) {
+  const g = geo, L = g.len, px = 1 / L, hw = u => lerp(HWN, HWB, u);
+  const names = CHORD_SETS[S.chordSet], n = names.length;
+  ctx.save();
+  ctx.transform(L * g.dx, L * g.dy, L * g.px, L * g.py, g.nx, g.ny);   // unit space: u along the strings, v across
+  ctx.beginPath(); bodyPath();
+  ctx.fillStyle = `rgba(255,150,50,${.05 * fade})`; ctx.fill();
+  glow(28, .8 * fade, 1.7 * px);
+  ctx.beginPath(); ctx.arc(0.775, 0, 0.062, 0, TAU); glow(36, .6 * fade, 1.3 * px);
+  ctx.beginPath(); ctx.arc(0.775, 0, 0.075, 0, TAU);
+  ctx.setLineDash([3 * px, 6 * px]); ctx.lineWidth = px; ctx.strokeStyle = `hsla(40,100%,70%,${.4 * fade})`; ctx.stroke(); ctx.setLineDash([]);
+  ctx.beginPath(); ctx.moveTo(1, -0.088); ctx.lineTo(1, 0.088); glow(40, .85 * fade, 3 * px);
+  // neck, frets, headstock
+  ctx.beginPath(); ctx.moveTo(0, -hw(0)); ctx.lineTo(NECK_END, -hw(NECK_END)); ctx.lineTo(NECK_END, hw(NECK_END)); ctx.lineTo(0, hw(0)); ctx.closePath();
+  ctx.fillStyle = `rgba(255,150,50,${.05 * fade})`; ctx.fill(); glow(30, .5 * fade, 1.2 * px);
+  ctx.beginPath();
+  for (let k = 1; k <= 18; k++) { const u = 1 - Math.pow(2, -k / 12); ctx.moveTo(u, -hw(u)); ctx.lineTo(u, hw(u)); }
+  ctx.lineWidth = px; ctx.strokeStyle = `hsla(40,100%,70%,${.16 * fade})`; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, -hw(0)); ctx.lineTo(-HEAD + .01, -hw(0) * 1.35); ctx.lineTo(-HEAD, hw(0) * 1.35); ctx.lineTo(0, hw(0));
+  ctx.fillStyle = `rgba(255,150,50,${.06 * fade})`; ctx.fill(); glow(30, .6 * fade, 1.3 * px);
+  ctx.beginPath();
+  for (let k = 0; k < 6; k++) { const u = -0.028 - (k % 3) * 0.03, v = (k < 3 ? -1 : 1) * hw(0) * 1.62; ctx.moveTo(u + .008, v); ctx.arc(u, v, .008, 0, TAU); }
+  ctx.fillStyle = `hsla(40,100%,70%,${.5 * fade})`; ctx.fill();
+  ctx.beginPath(); ctx.moveTo(0, -hw(0)); ctx.lineTo(0, hw(0)); glow(45, .9 * fade, 2.2 * px);
+  // chord zones along the neck
+  for (let k = 0; k < n; k++) {
+    const u0 = lerp(Z0, Z1, k / n), u1 = lerp(Z0, Z1, (k + 1) / n), on = k === S.chord;
+    ctx.beginPath(); ctx.moveTo(u0, -hw(u0)); ctx.lineTo(u1, -hw(u1)); ctx.lineTo(u1, hw(u1)); ctx.lineTo(u0, hw(u0)); ctx.closePath();
+    ctx.fillStyle = `hsla(34,100%,58%,${(on ? .26 : k % 2 ? .035 : .075) * fade})`; ctx.fill();
+    if (on) glow(40, .8 * fade, 1.4 * px);
+  }
+  if (g.capo >= 0) { ctx.beginPath(); ctx.moveTo(g.capo, -hw(g.capo) * 1.25); ctx.lineTo(g.capo, hw(g.capo) * 1.25); glow(48, 1, 3 * px, 75); }
+  ctx.restore();
+
+  const at = (u, v) => [g.nx + (g.dx * u + g.px * v) * L, g.ny + (g.dy * u + g.py * v) * L];
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (let k = 0; k < n; k++) {
+    const um = lerp(Z0, Z1, (k + .5) / n), on = k === S.chord, [x, y] = at(um, -hw(um) - 0.032);
+    ctx.font = `600 ${on ? 21 : 15}px "Segoe UI", system-ui, sans-serif`;
+    ctx.fillStyle = `hsla(40,100%,${on ? 88 : 72}%,${(on ? 1 : .6) * fade})`;
+    ctx.fillText(names[k], x, y);
+  }
+  if (pluckCount < 6) {
+    const [x, y] = at(0.8, 0.12);
+    ctx.font = '13px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = `hsla(40,100%,80%,${(.45 + .25 * Math.sin(now * 3)) * fade})`;
+    ctx.fillText('strum here', x, y);
+  }
+}
+
+function drawHarp(now, fade) {
+  const g = geo, first = strings[0], last = strings[strings.length - 1], px = g.x0 - 28;
+  ctx.beginPath();
+  ctx.moveTo(px, first.by + 16); ctx.lineTo(px, first.ay - 24);
+  ctx.quadraticCurveTo(first.ax - 6, first.ay - 34, first.ax, first.ay - 12);
+  for (const s of strings) ctx.lineTo(s.ax, s.ay - 12);
+  ctx.quadraticCurveTo(last.ax + 26, last.ay - 4, last.bx + 18, last.by + 14);
+  for (let k = strings.length - 1; k >= 0; k--) ctx.lineTo(strings[k].bx, strings[k].by + 14);
+  ctx.closePath();
+  ctx.fillStyle = `rgba(255,150,50,${.03 * fade})`; ctx.fill();
+  glow(28, .75 * fade, 1.7);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.font = '11px "Segoe UI", system-ui, sans-serif';
+  for (const s of strings) {
+    ctx.fillStyle = `hsla(${s.hue},100%,80%,${(s.root ? .9 : .5) * fade})`;
+    ctx.fillText(NOTE[s.midi % 12], s.bx, s.by + 20);
+  }
+}
+
+function poly(n, r, off) {
+  for (let k = 0; k <= n; k++) { const a = off + k * TAU / n, x = Math.cos(a) * r, y = Math.sin(a) * r; k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+}
+function sigil(x, y, r, rot, a) {
+  if (r < 10 || a < .02) return;
+  const col = (al, l = 60) => `hsla(30,100%,${l}%,${al * a})`, lw = Math.max(1, r / 60);
+  ctx.save(); ctx.translate(x, y);
+  ctx.beginPath(); ctx.arc(0, 0, r * .95, 0, TAU); ctx.lineWidth = r * .14; ctx.strokeStyle = col(.07); ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.moveTo(r * .9, 0); ctx.arc(0, 0, r * .9, 0, TAU);
+  ctx.lineWidth = 1.4 * lw; ctx.strokeStyle = col(.8, 66); ctx.stroke();
+  ctx.beginPath();
+  for (let k = 0; k < 48; k++) { const an = rot * .5 + k * TAU / 48, c = Math.cos(an), s = Math.sin(an), r1 = r * (k % 4 ? .945 : 1); ctx.moveTo(c * r * .9, s * r * .9); ctx.lineTo(c * r1, s * r1); }
+  ctx.lineWidth = lw; ctx.strokeStyle = col(.55); ctx.stroke();
+  ctx.rotate(rot);
+  ctx.beginPath(); poly(4, r * .9, 0); poly(4, r * .9, Math.PI / 4);
+  ctx.lineWidth = 1.3 * lw; ctx.strokeStyle = col(.6); ctx.stroke();
+  ctx.rotate(-2.6 * rot);
+  ctx.beginPath(); ctx.moveTo(r * .636, 0); ctx.arc(0, 0, r * .636, 0, TAU); poly(3, r * .636, 0); poly(3, r * .636, Math.PI);
+  ctx.strokeStyle = col(.5); ctx.stroke();
+  ctx.restore();
+}
+
+function drawHand(h, now) {
+  const age = clamp((now - h.born) / .4, 0, 1), dimmed = h.fist && S.fistPass, k = (dimmed ? .3 : 1) * age;
+  ctx.beginPath();
+  for (const [a, b] of BONES) { ctx.moveTo(h.pts[a].x, h.pts[a].y); ctx.lineTo(h.pts[b].x, h.pts[b].y); }
+  ctx.lineWidth = Math.max(1.2, h.size / 45); ctx.strokeStyle = `hsla(36,100%,70%,${.3 * k})`; ctx.stroke();
+  const r = h.size * .17;
+  for (const tip of TIPS) {
+    const p = h.pts[tip];
+    for (const [f, al] of [[1, .12], [.55, .3], [.24, .95]]) {
+      ctx.beginPath(); ctx.arc(p.x, p.y, r * f, 0, TAU);
+      ctx.fillStyle = `hsla(${dimmed ? 30 : 44},100%,${f < .3 ? 88 : 62}%,${al * k})`; ctx.fill();
+    }
+  }
+  if (!dimmed) sigil(h.palm.x, h.palm.y, h.size * 1.25 * (.6 + .4 * age), now * .7 * h.spin, .55 * age);
+  if (h.pinch) {
+    const p = h.pinchPt, pr = h.size * (.3 + .06 * Math.sin(now * 14));
+    for (const [f, al] of [[1, .14], [.5, .35], [.2, 1]]) {
+      ctx.beginPath(); ctx.arc(p.x, p.y, pr * f, 0, TAU); ctx.fillStyle = `hsla(48,100%,${f < .3 ? 94 : 68}%,${al})`; ctx.fill();
+    }
+  }
+}
+
+function drawFx(dt) {
+  for (let k = sparks.length - 1; k >= 0; k--) {
+    const p = sparks[k]; p.life += dt;
+    if (p.life >= p.max) { sparks.splice(k, 1); continue; }
+    p.vx *= .955; p.vy = p.vy * .955 - 40 * dt; p.x += p.vx * dt; p.y += p.vy * dt;
+    const a = 1 - p.life / p.max;
+    ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * .035, p.y - p.vy * .035);
+    ctx.lineWidth = p.size; ctx.strokeStyle = `hsla(${p.hue},100%,${60 + 30 * a}%,${a})`; ctx.stroke();
+  }
+  for (let k = rings.length - 1; k >= 0; k--) {
+    const p = rings[k]; p.life += dt;
+    if (p.life >= p.max) { rings.splice(k, 1); continue; }
+    const f = p.life / p.max;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (.3 + f), 0, TAU);
+    ctx.lineWidth = 2 * (1 - f); ctx.strokeStyle = `hsla(${p.hue},100%,70%,${.7 * (1 - f)})`; ctx.stroke();
+  }
+}
+
+function render(now, dt) {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  const fade = clamp((now - appearT0) / .6, 0, 1) * (summon.active ? .75 + .2 * Math.sin(now * 20) : 1);
+  if (S.mode === 'guitar') drawGuitar(now, fade); else drawHarp(now, fade);
+  for (const s of strings) drawString(s, now, fade);
+  drawFx(dt);
+  for (const h of hands) if (now - h.seen < .2) drawHand(h, now);
+  if (summon.a) {                                                    // the thread drawn between two pinches
+    const a = summon.a, b = summon.b, k = summon.active ? 1 : clamp(summon.hold / .35, .15, 1);
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); glow(46, k, 1.6, 74);
+  }
+  if (now - mouse.seen < 1.5) {
+    ctx.beginPath(); ctx.arc(mouse.x, mouse.y, 5, 0, TAU);
+    ctx.fillStyle = `hsla(44,100%,80%,${.8 * (1 - (now - mouse.seen) / 1.5)})`; ctx.fill();
+  }
+}
+
+/* ------------------------------------------------------------------ camera + tracker */
+const TRACK = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+let landmarker = null, lastVT = -1, lastFrame = 0, fpsN = 0, fpsT = 0, fps = 0, trackErrs = 0, camOn = false;
+
+async function loadTracker() {
+  const { FilesetResolver, HandLandmarker } = await import(`${TRACK}/vision_bundle.mjs`);
+  const files = await FilesetResolver.forVisionTasks(`${TRACK}/wasm`);
+  const opts = delegate => ({
+    baseOptions:{ modelAssetPath:MODEL, delegate }, runningMode:'VIDEO', numHands:2,
+    minHandDetectionConfidence:.5, minHandPresenceConfidence:.5, minTrackingConfidence:.5,
+  });
+  try { landmarker = await HandLandmarker.createFromOptions(files, opts('GPU')); }
+  catch (e) { console.warn('GPU hand tracking unavailable, using CPU', e); landmarker = await HandLandmarker.createFromOptions(files, opts('CPU')); }
+}
+const trackerReady = loadTracker().then(() => true, e => { console.error(e); return e; });
+
+async function startCamera() {
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('This page needs to be opened from http://localhost (or https) to use the camera.');
+  const stream = await navigator.mediaDevices.getUserMedia({ audio:false, video:{ facingMode:'user', width:{ ideal:1280 }, height:{ ideal:720 } } });
+  video.srcObject = stream; await video.play(); camOn = true;
+}
+
+function tick() {
+  requestAnimationFrame(tick);
+  const now = T(), dt = Math.min(.05, now - lastFrame); lastFrame = now;
+  if (landmarker && camOn && video.readyState >= 2 && video.currentTime !== lastVT) {
+    lastVT = video.currentTime;
+    try { ingest(landmarker.detectForVideo(video, performance.now()), now); fpsN++; }
+    catch (e) { if (++trackErrs < 4) console.error(e); }
+  }
+  if (now - fpsT > 1) {
+    fps = fpsN / (now - fpsT); fpsN = 0; fpsT = now;
+    if (camOn && landmarker) {
+      const n = hands.filter(h => now - h.seen < .3).length;
+      statusEl.textContent = n ? `${n} hand${n > 1 ? 's' : ''} · ${fps.toFixed(0)} fps` : `Show your hands to the camera · ${fps.toFixed(0)} fps`;
+    }
+  }
+  render(now, dt);
+}
+
+/* ------------------------------------------------------------------ UI */
+async function begin(useCam) {
+  const go = $('#go'), err = $('#err');
+  initAudio(); actx.resume();
+  if (useCam) {
+    go.disabled = true; go.textContent = 'Starting…'; err.textContent = '';
+    try { await startCamera(); }
+    catch (e) {
+      go.disabled = false; go.textContent = 'Start camera';
+      err.textContent = e.name === 'NotAllowedError' ? 'Camera permission was blocked. Allow it in the address bar, or try with the mouse.'
+        : e.name === 'NotFoundError' ? 'No camera found. You can still try with the mouse.' : `Could not start the camera: ${e.message}`;
+      return;
+    }
+    statusEl.textContent = 'Loading hand tracker…';
+    trackerReady.then(r => { if (r !== true) statusEl.textContent = 'Hand tracker failed to load (check the internet connection). Mouse still works.'; });
+  } else { mouseOnly = true; mouseStatus(); }
+  $('#start').classList.add('hide');
+  appearT0 = T();
+}
+
+function fill(sel, keys, cur) { sel.innerHTML = keys.map(k => `<option${k === cur ? ' selected' : ''}>${k}</option>`).join(''); }
+fill($('#chordset'), Object.keys(CHORD_SETS), S.chordSet);
+fill($('#scale'), Object.keys(SCALES), S.scale);
+
+$('#go').onclick = () => begin(true);
+$('#nocam').onclick = () => begin(false);
+$('#modes').onclick = e => {
+  const m = e.target.dataset.mode; if (!m || m === S.mode) return;
+  S.mode = m; for (const b of $('#modes').children) b.classList.toggle('on', b.dataset.mode === m);
+  buildStrings();
+};
+$('#chordset').onchange = e => { S.chordSet = e.target.value; applyTuning(); };
+$('#scale').onchange = e => { S.scale = e.target.value; applyTuning(); };
+$('#fingers').onchange = e => { S.fingers = e.target.value; };
+$('#fist').onchange = e => { S.fistPass = e.target.checked; };
+$('#lefty').onchange = e => {
+  const { p, q } = place.guitar;
+  place.guitar = { p:{ x:1 - q.x, y:q.y }, q:{ x:1 - p.x, y:p.y } };   // mirror the guitar left-to-right
+  S.lefty = e.target.checked; layout();
+};
+$('#vol').oninput = e => { S.volume = +e.target.value; if (master) master.gain.setTargetAtTime(S.volume, actx.currentTime, .03); };
+$('#dim').oninput = e => document.documentElement.style.setProperty('--dim', e.target.value);
+$('#reset').onclick = () => {
+  place = DEFAULT_PLACE();
+  if (S.lefty) { const { p, q } = place.guitar; place.guitar = { p:{ x:1 - q.x, y:q.y }, q:{ x:1 - p.x, y:p.y } }; }
+  layout(); appearT0 = T();
+};
+$('#full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+
+// The mouse (or a touch) acts as one more fingertip.
+canvas.addEventListener('pointermove', e => {
+  const now = T();
+  if (now - mouse.seen > .25) { mouse.prev = null; mouse.sides.clear(); }
+  else mouse.prev = { 8:mouse.pts[8] };
+  mouse.pts[8] = { x:e.clientX, y:e.clientY }; mouse.x = e.clientX; mouse.y = e.clientY;
+  mouse.dt = clamp(now - mouse.seen, .004, .1); mouse.seen = now;
+  pluckScan(mouse, [8], now);
+});
+canvas.addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'mouse') { mouse.seen = -9; mouse.sides.clear(); }
+  if (S.mode !== 'guitar') return;
+  const g = geo, rx = e.clientX - g.nx, ry = e.clientY - g.ny;
+  const t = (rx * g.dx + ry * g.dy) / g.len, d = (rx * g.px + ry * g.py) / g.len;
+  if (t >= Z0 && t <= Z1 && Math.abs(d) < 0.11) setChord(Math.floor((t - Z0) / (Z1 - Z0) * CHORD_SETS[S.chordSet].length));
+});
+addEventListener('keydown', e => {
+  if (e.target.matches('select, input')) return;
+  const k = e.key.toLowerCase();
+  if (k >= '1' && k <= '6' && S.mode === 'guitar') setChord(+k - 1);
+  else if (k === 'm') $(`#modes [data-mode=${S.mode === 'guitar' ? 'harp' : 'guitar'}]`).click();
+  else if (k === 'h') document.body.classList.toggle('nohud');
+  else if (k === 'f') $('#full').click();
+  else if (k === 'r') $('#reset').click();
+  else if (k === ' ') { e.preventDefault(); strings.forEach((s, i) => pluck(s, .8, .8, 1, i * .02, 0, 1)); }
+});
+addEventListener('resize', resize);
+
+// Small hook for scripted checks: feed tracker-shaped results without a camera.
+window.aether = { feed:(res, t) => ingest(res, t ?? T()), get info() { return { mode:S.mode, chord:CHORD_SETS[S.chordSet][S.chord], plucks:pluckCount, hands:hands.length, summoning:summon.active, place, W, H, strings:strings.map(s => ({ ax:s.ax, ay:s.ay, bx:s.bx, by:s.by, midi:s.midi, muted:s.muted })) }; } };
+
+buildStrings(); resize(); tick();
+</script>
+</body>
+</html>
