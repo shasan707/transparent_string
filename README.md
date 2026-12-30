@@ -1,17 +1,17 @@
-# Aether Strings
+# Transparent Strings
 
-Play a guitar or a harp made of light, in the air, with your webcam.
+A see-through guitar and harp drawn over your webcam picture, played with your hands.
 
 **Try it: https://transparent-string.vercel.app**
 
-Your hands are tracked in the browser, glowing strings are drawn over the camera picture, and a string sounds when a fingertip crosses it. The video never leaves your computer.
+Your hands are tracked in the browser. A string sounds when a fingertip crosses it, and each string has its own colour. The video never leaves your computer.
 
 ## How to play
 
 - **Strum or pluck** – sweep a fingertip across the strings over the guitar body. Faster motion plays louder.
-- **Chords** – rest your other hand on the neck. Where your palm sits picks the chord.
-- **Summon** – pinch thumb and index finger on both hands, pull them apart, and let go. The instrument re-forms between your hands.
-- **Closed fist** – passes through the strings silently.
+- **Chords** – rest your other hand on the neck. Where your palm sits picks the chord, and coloured dots on the fretboard show the real fingering.
+- **Closed fist** – moves through the strings without a sound.
+- **Position** – drag the instrument with the mouse, scroll to resize it, drag the headstock to tilt it.
 - **Harp** – switch instrument at the top; any fingertip plucks.
 - **No camera?** Choose "Try with the mouse". Keys: `1`–`6` chords, `M` instrument, `F` fullscreen, `H` hide controls, `R` reset position.
 
@@ -34,4 +34,4 @@ Everything is in `index.html`, with no build step.
 - **Hand tracking** – MediaPipe Hand Landmarker, loaded from a CDN, gives 21 points per hand.
 - **Plucking** – a string is plucked when a fingertip moves from one side of it to the other.
 - **Sound** – each pluck is synthesised with the Karplus-Strong algorithm through the Web Audio API.
-- **Drawing** – a canvas layered over the mirrored video.
+- **Drawing** – the guitar is painted on a canvas over the mirrored video, and erased wherever a hand is so the hand appears in front of it.
